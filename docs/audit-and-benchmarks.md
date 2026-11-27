@@ -20,6 +20,8 @@ Release builds were run on Linux x86-64 with an AMD EPYC 9V74 and a two-CPU cgro
 | Six native starter bots | 261 | 715 |
 | Five Python and one native starter | — | 773 |
 
+The mostly-Python sustained run used two independent simulator processes on the same two-CPU audit machine. It completed **1,320,000 table hands in 25 min 10 sec**, or about **874 hands/s**. The benchmark validated chip conservation and scoring for every completed batch. The run ended after that checkpoint at the user's request. At that observed starter-bot rate, two million hands would take about **38 minutes**. The duration is an extrapolation on the audit machine. Participant bots and the hosted runtime can be slower.
+
 ## Planning for the i9-12900K and WSL2
 
 The target is an i9-12900K with 32 GB of RAM, running Linux inside WSL2. The engine and starter bots use the CPU. The RTX 5070 Ti does not participate in these measurements.
@@ -31,7 +33,7 @@ A table hand includes everyone at one table. Completing full blocks and bye cycl
 | 30 | 5 | 1 block | 2,000,400 | 400,080 |
 | 50 | 8 | 25 blocks | 2,016,000 | 241,920 |
 
-The 50-team case rotates two byes in every block. The 48-hour finish requires about **11.7 table hands/s** for either field. Use **18 table hands/s** as the rehearsal target to leave operating headroom.
+The 50-team case rotates two byes in every block. To finish in 24 hours, sustain **23.2–23.3 table hands/s**. Aim for **31 table hands/s** in the rehearsal to leave about 30% rate headroom.
 
 The scenarios below model five Python check/call bots taking about 15 Python decisions per table hand. Each estimate adds the measured 1.29 ms starter overhead per hand. It assumes similar table speeds and accounts for the simulator finishing every table before it reseats the next block. With 30 teams and four slots, the fifth table needs a second wave, so the average is 2.5 active tables. At five slots all five tables can play together.
 
@@ -42,14 +44,15 @@ The scenarios below model five Python check/call bots taking about 15 Python dec
 | 10 ms | 33.6 h | 16.8 h | 21.2 h | 10.6 h |
 | 25 ms | 83.6 h | 41.8 h | 52.7 h | 26.3 h |
 
-These are compute scenarios for planning. Aggressive bots can add decisions per hand. CPU and memory contention, sandbox startup, and logging affect the wall time. The estimate assumes one native bot per table with starter-like decision time. On the audit machine, two local workers did not give a twofold speedup. Measure sustained throughput on the target machine with the deployed runtime, turn deadlines, and real bots.
+At 30 teams and five active tables, **11–22 hours** is a planning range for bots averaging 5–10 ms of extra work per decision, with a 30% time allowance. A 25 ms average can take longer than a day. The range uses the workload assumption and has not been measured on the i9. Aggressive bots can add decisions per hand. CPU and memory contention, sandbox startup, and logging affect the wall time. The estimate assumes one native bot per table with starter-like decision time. On the audit machine, two local workers did not give a twofold speedup. Measure sustained throughput on the target machine with the deployed runtime, turn deadlines, and real bots.
 
 ## Rehearse on the competition host
 
 1. Use an Ubuntu WSL2 distribution and clone the repo inside its Linux filesystem, such as `~/pokerbots`. Check the allocated CPUs, RAM, and disk with `nproc`, `free -h`, and `df -h .`. Install stable Rust, Python 3, curl, and a C++17 toolchain.
-2. Rehearse four concurrent tables for both field sizes. Try five for 30 teams and six for 50 teams once CPU and memory look stable. The planned 512 MiB limit is 12 GiB across four fully populated tables and 24 GiB across eight, before WSL, worker, and storage overhead. Keep enough RAM for Windows during the rehearsal.
+2. Rehearse four concurrent tables for both field sizes. Try five for 30 teams and six for 50 teams once CPU and memory look stable. The planned 512 MiB limit is 12 GiB across four fully populated tables, 15 GiB across five, and 24 GiB across eight, before WSL, worker, and storage overhead. Keep enough RAM for Windows during the rehearsal.
 3. Run representative bots under the actual hosted isolation before opening uploads. The current program runs trusted local bots, and the deployment still needs an isolated Linux worker and a test of its runtime, network, and resource limits.
-4. In GitHub, require the `test` and `dependency-audit` checks on `main` if failed checks should block merges.
+4. Estimate log storage separately. Two 600-hand local samples project to about 3 GiB of raw JSONL at two million hands for check/call play and 17 GiB for repeated raising. Official retention needs to account for the actual field, artifacts, and backups.
+5. In GitHub, require the `test` and `dependency-audit` checks on `main` if failed checks should block merges.
 
 ```bash
 cargo build --release --locked -p runner

@@ -27,3 +27,7 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+## C++ starter dependency
+
+The native starter builds against [nlohmann/json 3.12.0](https://github.com/nlohmann/json/tree/v3.12.0), distributed under the [MIT license](https://github.com/nlohmann/json/blob/v3.12.0/LICENSE.MIT). Its build script verifies the pinned header before compiling.

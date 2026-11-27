@@ -1,0 +1,3 @@
+protocol_version = 1
+runtime = "python3"
+entrypoint = "bot.py"

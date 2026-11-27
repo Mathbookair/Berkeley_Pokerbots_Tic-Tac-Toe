@@ -2,6 +2,8 @@
 
 Choose [Python](../starters/python/) or [C++](../starters/cpp/). Either way, the strategy receives your four private cards, the revealed board, and the legal actions. See the [game rules](rules.md) and [bot protocol](bot-protocol.md) for all fields and action types.
 
+The GitHub CI artifact named `pokerbots-local-starters` contains a Linux x86-64 runner and both tested ZIPs for repository collaborators.
+
 ## Python
 
 Use Python 3 and stable Rust. Copy the Python starter to a working folder. Edit `act(context, legal)` in `bot.py`. Keep `pokerbots_sdk.py` alongside it. The starter checks when it can and calls when facing a bet. Use stderr for debug output.

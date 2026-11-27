@@ -31,7 +31,9 @@ jobs:
           cargo build --locked -p runner
           runner="$PWD/target/debug/pokerbots"
           sh starters/cpp/build.sh
-          scratch="$(mktemp -d)"
+          scratch="$RUNNER_TEMP/pokerbots-artifacts"
+          mkdir -p "$scratch"
+          tar -C target/debug -czf "$scratch/pokerbots-linux-x86_64.tar.gz" pokerbots
           (cd starters/python && python3 -m zipfile -c "$scratch/python.zip" bot.toml bot.py pokerbots_sdk.py)
           (cd starters/cpp && python3 -m zipfile -c "$scratch/cpp.zip" bot.toml bot LICENSE-nlohmann.txt)
           for bundle in starters/python "$scratch/python.zip" starters/cpp "$scratch/cpp.zip"; do
@@ -41,3 +43,12 @@ jobs:
               > "$scratch/scores.tsv"
             awk -F '\t' 'NR > 1 && ($3 != 120 || $6 != 0) { exit 1 } END { if (NR != 7) exit 1 }' "$scratch/scores.tsv"
           done
+      - name: Upload tested local runner and bundles
+        uses: actions/upload-artifact@v6
+        with:
+          name: pokerbots-local-starters
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/pokerbots-artifacts/pokerbots-linux-x86_64.tar.gz
+            ${{ runner.temp }}/pokerbots-artifacts/python.zip
+            ${{ runner.temp }}/pokerbots-artifacts/cpp.zip

@@ -1,0 +1,6 @@
+{"type":"hello","protocol_version":1,"entrant":2,"seat":1}
+{"type":"ready","protocol_version":1}
+{"type":"request_action","request_id":1,"deadline_ms":100,"context":{"hand":1,"seat":1,"button":0,"street":"flop","hole_cards":["2c","3h","5c","6h"],"board":[null,"8c",null,"8d",null,"8h",null,"8s",null],"seats":[{"stack":9800,"committed_street":0,"committed_total":200,"status":"active"},{"stack":9800,"committed_street":0,"committed_total":200,"status":"active"},{"stack":9800,"committed_street":0,"committed_total":200,"status":"active"},{"stack":9800,"committed_street":0,"committed_total":200,"status":"active"},{"stack":9800,"committed_street":0,"committed_total":200,"status":"active"},{"stack":9800,"committed_street":0,"committed_total":200,"status":"active"}],"history":[]},"legal":{"can_fold":true,"can_check":true,"to_call":0,"call_amount":0,"bet_to":{"min":100,"max":9800},"raise_to":null,"all_in_to":9800}}
+{"type":"action","request_id":1,"action":{"kind":"bet_to","amount":100}}
+{"type":"hand_result","hand":1,"net_chips":1000,"public":{"board":[null,"8c",null,"8d",null,"8h",null,"8s",null],"went_to_showdown":false,"uncalled":{"seat":1,"amount":100},"pots":[{"amount":1200,"eligible":[1],"winners":[{"seat":1,"amount":1200}]}]}}
+{"type":"goodbye"}

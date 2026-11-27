@@ -25,3 +25,19 @@ jobs:
             --bot raise --bot call --bot fold --bot raise --bot call --bot fold \
             --bot raise --bot call --bot fold --bot raise --bot call --bot fold \
             --blocks 2 --seed 42
+      - name: Check and play starter bundles
+        shell: bash
+        run: |
+          cargo build --locked -p runner
+          runner="$PWD/target/debug/pokerbots"
+          sh starters/cpp/build.sh
+          scratch="$(mktemp -d)"
+          (cd starters/python && python3 -m zipfile -c "$scratch/python.zip" bot.toml bot.py pokerbots_sdk.py)
+          (cd starters/cpp && python3 -m zipfile -c "$scratch/cpp.zip" bot.toml bot LICENSE-nlohmann.txt)
+          for bundle in starters/python "$scratch/python.zip" starters/cpp "$scratch/cpp.zip"; do
+            "$runner" check "$bundle"
+            "$runner" simulate --bot "bundle:$bundle" \
+              --bot call --bot raise --bot fold --bot call --bot fold --blocks 1 --seed 42 \
+              > "$scratch/scores.tsv"
+            awk -F '\t' 'NR > 1 && ($3 != 120 || $6 != 0) { exit 1 } END { if (NR != 7) exit 1 }' "$scratch/scores.tsv"
+          done

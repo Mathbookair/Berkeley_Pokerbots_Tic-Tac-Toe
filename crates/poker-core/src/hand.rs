@@ -157,6 +157,10 @@ impl Hand {
         Ok(())
     }
 
+    pub fn history(&self) -> &[HistoryEntry] {
+        &self.history
+    }
+
     pub fn result(&self) -> Option<&HandResult> {
         self.result.as_ref()
     }

@@ -192,6 +192,7 @@ fn crash_substitutes_for_the_block_and_keeps_a_bounded_stderr_tail() {
         String::from_utf8_lossy(&output.stderr)
     );
     let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("block 1, table 1, hand 1, Flop, action"));
     assert!(stderr.contains("tail-marker"));
     assert!(stderr.len() < 8500);
     let scores = String::from_utf8_lossy(&output.stdout);
@@ -342,4 +343,173 @@ for line in sys.stdin:
     );
     assert_eq!(fs::read_to_string(completed).unwrap(), "120\n120\n");
     assert!(!root.path().join("state").exists());
+}
+
+#[test]
+fn practice_checks_and_plays_with_default_opponents() {
+    let folder = fixture(STARTER);
+    fs::write(folder.path().join("pokerbots_sdk.py"), SDK).unwrap();
+    let run = cli(&["practice", folder.path().to_str().unwrap()]);
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let score = String::from_utf8(run.stdout).unwrap();
+    assert_eq!(score.lines().count(), 7);
+    assert!(score
+        .lines()
+        .skip(1)
+        .all(|line| line.split('\t').nth(2) == Some("120")));
+    let diagnostics = String::from_utf8(run.stderr).unwrap();
+    assert!(diagnostics.contains("Check passed"));
+    assert!(diagnostics.contains("zero substitutions"));
+}
+
+#[test]
+fn public_log_links_a_substitution_to_the_action_history() {
+    let root = fixture(&script("        sys.exit(1)"));
+    let scratch = tempfile::tempdir().unwrap();
+    let log = scratch.path().join("hands.jsonl");
+    let run = simulate(root.path(), Some(&log));
+    assert!(run.status.success());
+    let records = fs::read_to_string(log).unwrap();
+    let mut found = 0;
+    for line in records.lines() {
+        let hand: serde_json::Value = serde_json::from_str(line).unwrap();
+        for item in hand["substitutions"].as_array().unwrap() {
+            let index = usize::try_from(item["action_number"].as_u64().unwrap()).unwrap();
+            let action = &hand["history"][index - 1];
+            assert_eq!(item["seat"], action["seat"]);
+            assert_eq!(item["entrant"], 1);
+            assert!(matches!(
+                action["action"]["kind"].as_str(),
+                Some("check" | "fold")
+            ));
+            found += 1;
+        }
+    }
+    assert!(found >= 120);
+    assert!(!records.contains("hole_cards"));
+}
+
+#[test]
+fn package_builds_a_checkable_zip_and_refuses_to_overwrite_it() {
+    let folder = fixture(STARTER);
+    fs::write(folder.path().join("pokerbots_sdk.py"), SDK).unwrap();
+    fs::create_dir(folder.path().join("data")).unwrap();
+    fs::write(folder.path().join("data/help.txt"), "starter notes").unwrap();
+    let output = tempfile::tempdir().unwrap();
+    let archive = output.path().join("submission.zip");
+    let args = [
+        "package",
+        folder.path().to_str().unwrap(),
+        "--output",
+        archive.to_str().unwrap(),
+    ];
+    let packed = cli(&args);
+    assert!(
+        packed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&packed.stderr)
+    );
+    let bytes = fs::read(&archive).unwrap();
+    assert!(check(&archive).status.success());
+    assert!(!cli(&args).status.success());
+    assert_eq!(fs::read(&archive).unwrap(), bytes);
+}
+
+#[test]
+fn mixed_external_tables_can_play_concurrently() {
+    let folder = fixture(STARTER);
+    fs::write(folder.path().join("pokerbots_sdk.py"), SDK).unwrap();
+    let bundle = format!("bundle:{}", folder.path().display());
+    let output = cli(&[
+        "simulate", "--bot", &bundle, "--bot", &bundle, "--bot", &bundle, "--bot", &bundle,
+        "--bot", &bundle, "--bot", &bundle, "--bot", &bundle, "--bot", "call", "--bot", "raise",
+        "--bot", "fold", "--bot", "call", "--bot", "fold", "--jobs", "2", "--blocks", "1",
+        "--seed", "9",
+    ]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        output.stderr.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let scores = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(scores.lines().count(), 13);
+    assert!(scores.lines().skip(1).all(|line| {
+        let fields: Vec<_> = line.split('\t').collect();
+        fields[2] == "120" && fields[5] == "0"
+    }));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn stopping_the_cli_terminates_an_active_bot() {
+    use std::process::Stdio;
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    let scratch = tempfile::tempdir().unwrap();
+    let pid_file = scratch.path().join("active-pid");
+    let quoted = serde_json::to_string(&pid_file).unwrap();
+    let root = fixture(&format!(
+        "import os, sys, time\nsys.stdin.readline()\nwith open({quoted}, 'w') as f: f.write(str(os.getpid()))\ntime.sleep(5)"
+    ));
+    let mut cli = Command::new(env!("CARGO_BIN_EXE_pokerbots"))
+        .arg("check")
+        .arg(root.path())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let bot_pid = loop {
+        if let Ok(raw_pid) = fs::read_to_string(&pid_file) {
+            if let Ok(pid) = raw_pid.parse::<libc::pid_t>() {
+                break pid;
+            }
+        }
+        if Instant::now() >= deadline {
+            let _ = cli.kill();
+            let _ = cli.wait();
+            panic!("the local bot did not reach its first decision");
+        }
+        thread::sleep(Duration::from_millis(10));
+    };
+
+    assert_eq!(
+        unsafe { libc::kill(cli.id() as libc::pid_t, libc::SIGTERM) },
+        0
+    );
+    let stopped = cli.wait_with_output().unwrap();
+    assert_eq!(
+        stopped.status.code(),
+        Some(143),
+        "{}",
+        String::from_utf8_lossy(&stopped.stderr)
+    );
+    assert!(String::from_utf8_lossy(&stopped.stderr).contains("Stopped the local run."));
+
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let proc_stat = format!("/proc/{bot_pid}/stat");
+    while let Ok(stat) = fs::read_to_string(&proc_stat) {
+        // A reparented child can briefly be a zombie while the system reaps it.
+        if stat
+            .rsplit_once(") ")
+            .is_some_and(|(_, fields)| fields.starts_with('Z'))
+        {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "local bot {bot_pid} is still running"
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
 }

@@ -56,3 +56,25 @@ fn rejects_zero_blocks_small_fields_and_incomplete_bye_cycles() {
         assert!(String::from_utf8(result.stderr).unwrap().contains(message));
     }
 }
+
+#[test]
+fn concurrent_tables_keep_seeded_scores_and_log_order() {
+    let scratch = tempfile::tempdir().unwrap();
+    let run = |jobs: &str, file: &str| {
+        let path = scratch.path().join(file);
+        let mut command = Command::new(env!("CARGO_BIN_EXE_pokerbots"));
+        command.args(["simulate", "--blocks", "3", "--seed", "42", "--jobs", jobs]);
+        command.arg("--hand-log").arg(&path);
+        for strategy in ["raise", "call", "fold"].into_iter().cycle().take(18) {
+            command.args(["--bot", strategy]);
+        }
+        let output = command.output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        (output.stdout, std::fs::read(path).unwrap())
+    };
+    assert_eq!(run("1", "serial.jsonl"), run("2", "parallel.jsonl"));
+}

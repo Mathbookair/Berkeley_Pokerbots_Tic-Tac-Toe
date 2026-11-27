@@ -22,10 +22,10 @@ Start with the [participant quickstart](docs/bot-quickstart.md), which includes 
 
 ```bash
 cargo build --locked -p runner
-target/debug/pokerbots check starters/python
-target/debug/pokerbots simulate --bot bundle:starters/python \
-  --bot call --bot raise --bot fold --bot call --bot fold --blocks 1 --seed 42
+target/debug/pokerbots practice starters/python
 ```
+
+See the [audit and runtime estimates](docs/audit-and-benchmarks.md) to reproduce the performance checks on a competition host.
 
 ## Tic Tac Toe poker rules
 

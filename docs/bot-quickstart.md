@@ -1,48 +1,46 @@
 # Build and test a poker bot
 
-Choose [Python](../starters/python/) or [C++](../starters/cpp/). Either way, the strategy receives your four private cards, the revealed board, and the legal actions. See the [game rules](rules.md) and [bot protocol](bot-protocol.md) for all fields and action types.
+Start with [Python](../starters/python/) or [C++](../starters/cpp/). Your strategy receives four private cards, a nine-cell grid, and the legal actions. See the [game rules](rules.md) and [bot protocol](bot-protocol.md) for the full contract.
 
-The GitHub CI artifact named `pokerbots-local-starters` contains a Linux x86-64 runner and both tested ZIPs for repository collaborators.
+## First practice match
 
-## Python
-
-Use Python 3 and stable Rust. Copy the Python starter to a working folder. Edit `act(context, legal)` in `bot.py`. Keep `pokerbots_sdk.py` alongside it. The starter checks when it can and calls when facing a bet. Use stderr for debug output.
-
-From the repository root, build the runner and try the bundled example.
+Use stable Rust and Python 3. Build the runner and try the included bot from the repository root.
 
 ```bash
 cargo build --locked -p runner
-target/debug/pokerbots check starters/python
-target/debug/pokerbots simulate --bot bundle:starters/python \
-  --bot call --bot raise --bot fold --bot call --bot fold \
-  --blocks 1 --seed 42 --hand-log hands.jsonl
+target/debug/pokerbots practice starters/python
 ```
 
-The match plays 120 hands. The scoreboard includes each entrant's BB/100 and substituted decisions. `hands.jsonl` contains public actions, board cards, and payouts. Pick a new file each time.
+The command checks the bot and plays 120 hands against five built-in opponents. The scoreboard shows BB/100 and substituted decisions. For a longer match, pass `--blocks 5`. Use `--seed 123` to try a different deal. For a larger roster, `simulate --jobs 4` can play up to four independent tables at once.
 
-## C++
+The GitHub CI artifact named `pokerbots-local-starters` includes an Ubuntu-built Linux x86-64 runner and both tested ZIPs for repository collaborators.
 
-Build the native starter on Linux x86-64 with a C++17 compiler, curl, and static C++ libraries. The script fetches and verifies the pinned JSON header, then builds a self-contained executable.
+## Change the strategy
+
+Copy the Python starter into a dedicated working folder. Edit `act(context, legal)` in `bot.py` and keep `pokerbots_sdk.py` beside it. The included strategy checks or calls. You can also [build the C++ starter](../starters/cpp/build.sh) on Linux x86-64 using a C++17 compiler, curl, and static C++ libraries.
 
 ```bash
 sh starters/cpp/build.sh
-target/debug/pokerbots check starters/cpp
-target/debug/pokerbots simulate --bot bundle:starters/cpp \
-  --bot call --bot raise --bot fold --bot call --bot fold --blocks 1 --seed 42
+target/debug/pokerbots practice starters/cpp
 ```
 
-Edit `act` in `bot.cpp` to change the strategy. To use another compiled language, implement the same [protocol](bot-protocol.md) and set the manifest runtime to `native`.
-
-## Package the bot
-
-Place `bot.toml` at the archive root. Include the declared entrypoint and the files it needs. Run from the starter or working folder.
+## Debug a practice run
 
 ```bash
-# Python
-python3 -m zipfile -c bot.zip bot.toml bot.py pokerbots_sdk.py
-
-# C++
-python3 -m zipfile -c bot.zip bot.toml bot LICENSE-nlohmann.txt
+target/debug/pokerbots practice my-bot --hand-log hands.jsonl
 ```
 
-Run `pokerbots check path/to/bot.zip` on that exact archive. You can also pass `--bot bundle:path/to/bot.zip` to `simulate`. Checks exercise the handshake and decisions on all three streets. The CLI runs local bot code with your account's privileges. Use it for code you trust. Hosted isolation will be part of the submission service.
+The log records public actions, boards, payouts, and substitutions. Each substitution points to its action number inside that hand. It excludes private cards and seeds. Use stderr for debug prints from your own bot. Practice reports the first bot fault and a limited stderr tail. Pick a new hand-log filename for each run. Ctrl+C stops the local run and terminates active bot processes.
+
+For a quicker diagnostic, `pokerbots check my-bot` checks the bundle, readiness handshake, and scripted decisions on all three streets. The local CLI executes bot code with your own account privileges, so use it for code you trust.
+
+## Create the submission ZIP
+
+A dedicated bot folder should contain `bot.toml`, the entrypoint, and the files the bot needs. The packager includes the folder's contents. Keep unrelated files and previous ZIPs outside it.
+
+```bash
+target/debug/pokerbots package my-bot --output submission.zip
+target/debug/pokerbots practice submission.zip
+```
+
+The package command refuses to overwrite an existing ZIP. Practice the exact ZIP you plan to submit. The future competition portal will accept the same format.

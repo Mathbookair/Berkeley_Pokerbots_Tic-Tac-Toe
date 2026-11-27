@@ -5,11 +5,12 @@ use serde::Deserialize;
 use std::collections::HashSet;
 use std::fmt;
 use std::fs::{self, File};
-use std::io::{self, Read, Seek, SeekFrom};
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
-use tempfile::TempDir;
+use tempfile::{NamedTempFile, TempDir};
 use tokio::process::Command;
-use zip::ZipArchive;
+use zip::write::SimpleFileOptions;
+use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 const MAX_ZIP_BYTES: u64 = 25 * 1024 * 1024;
 const MAX_EXPANDED_BYTES: u64 = 100 * 1024 * 1024;
@@ -105,6 +106,24 @@ impl Bundle {
             manifest,
             label,
         })
+    }
+
+    /// Write the staged contents as a submission ZIP without replacing an existing file.
+    pub fn write_zip(&self, output: &Path) -> Result<(), BundleError> {
+        let parent = output
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty());
+        let mut archive = NamedTempFile::new_in(parent.unwrap_or_else(|| Path::new(".")))?;
+        let mut zip = ZipWriter::new(archive.as_file_mut());
+        append_zip_entries(&mut zip, self.staged.path(), "")?;
+        zip.finish()?;
+        if archive.as_file().metadata()?.len() > MAX_ZIP_BYTES {
+            return Err(invalid("ZIP exceeds the 25 MiB limit"));
+        }
+        archive
+            .persist_noclobber(output)
+            .map_err(|error| error.error)?;
+        Ok(())
     }
 
     pub(crate) fn command(&self, cwd: &Path) -> Result<Command, BundleError> {
@@ -235,23 +254,47 @@ fn copy_tree(
     Ok(())
 }
 
-fn extract_zip(source: &Path, target: &Path) -> Result<(), BundleError> {
-    let mut input = File::open(source)?;
-    let mut zip = ZipArchive::new(input.try_clone()?)?;
-    // ZipArchive indexes by name and can collapse identical central directory entries.
-    if count_zip_entries(&mut input, zip.central_directory_start())? != zip.len() {
-        return Err(invalid("duplicate or inconsistent ZIP paths"));
+fn append_zip_entries(
+    zip: &mut ZipWriter<&mut File>,
+    source: &Path,
+    prefix: &str,
+) -> Result<(), BundleError> {
+    let mut entries = fs::read_dir(source)?.collect::<Result<Vec<_>, _>>()?;
+    entries.sort_unstable_by_key(|entry| entry.file_name());
+    let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+    for entry in entries {
+        let name = entry.file_name();
+        let name = name.to_str().expect("staged names are UTF-8");
+        let relative = format!("{prefix}{name}");
+        if entry.file_type()?.is_dir() {
+            let directory = format!("{relative}/");
+            zip.add_directory(&directory, options)?;
+            append_zip_entries(zip, &entry.path(), &directory)?;
+        } else {
+            zip.start_file(relative, options)?;
+            io::copy(&mut File::open(entry.path())?, zip)?;
+        }
     }
+    Ok(())
+}
+
+fn extract_zip(source: &Path, target: &Path) -> Result<(), BundleError> {
+    let mut zip = ZipArchive::new(File::open(source)?)?;
+    if zip.len() > MAX_ENTRIES {
+        return Err(invalid("bundle exceeds the 4096-entry limit"));
+    }
+    zip.validate_header_consistency()?;
     let mut budget = Budget::default();
     let mut seen = HashSet::new();
     for index in 0..zip.len() {
         let entry = zip.by_index(index)?;
         budget.entry()?;
         let directory = entry.is_dir();
+        let name = entry.name()?;
         let path = if directory {
-            entry.name().strip_suffix('/').unwrap_or(entry.name())
+            name.strip_suffix('/').unwrap_or(&name)
         } else {
-            entry.name()
+            &name
         };
         let path = safe_relative(path)?;
         if !seen.insert(path.clone()) {
@@ -274,30 +317,6 @@ fn extract_zip(source: &Path, target: &Path) -> Result<(), BundleError> {
         }
     }
     Ok(())
-}
-
-fn count_zip_entries(input: &mut File, start: u64) -> Result<usize, BundleError> {
-    input.seek(SeekFrom::Start(start))?;
-    let mut count = 0;
-    loop {
-        let mut signature = [0; 4];
-        input.read_exact(&mut signature)?;
-        if signature != *b"PK\x01\x02" {
-            return Ok(count);
-        }
-        count += 1;
-        if count > MAX_ENTRIES {
-            return Err(invalid("bundle exceeds the 4096-entry limit"));
-        }
-        let mut header = [0; 42];
-        input.read_exact(&mut header)?;
-        // Lengths of the filename, extra field and file comment in the central header.
-        let variable_len: i64 = [24, 26, 28]
-            .into_iter()
-            .map(|index| i64::from(u16::from_le_bytes([header[index], header[index + 1]])))
-            .sum();
-        input.seek(SeekFrom::Current(variable_len))?;
-    }
 }
 
 #[cfg(test)]

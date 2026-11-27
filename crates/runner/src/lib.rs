@@ -9,5 +9,7 @@ mod strategies;
 
 pub use bundle::{Bundle, BundleError};
 pub use check::{check_bot, CheckError};
-pub use simulate::{simulate, simulate_bots, Bot, Score, SimulationError, HANDS_PER_BLOCK};
+pub use simulate::{
+    simulate, simulate_bots, simulate_tables, Bot, Score, SimulationError, HANDS_PER_BLOCK,
+};
 pub use strategies::Strategy;

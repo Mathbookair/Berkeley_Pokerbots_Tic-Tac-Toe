@@ -5,7 +5,7 @@
 
 using nlohmann::json;
 
-static json act(const json& context, const json& legal) {
+static json act(const json &context, const json &legal) {
     // Use context for your own strategy. This example checks or calls.
     (void)context;
     return {{"kind", legal.at("can_check").get<bool>() ? "check" : "call"}};
@@ -25,7 +25,7 @@ int main() {
         std::cout << json{{"type", "ready"}, {"protocol_version", 1}}.dump() << std::endl;
         while (std::getline(std::cin, line)) {
             const auto message = json::parse(line);
-            const auto& type = message.at("type");
+            const auto &type = message.at("type");
             if (type == "goodbye") {
                 return 0;
             }
@@ -38,7 +38,7 @@ int main() {
                 std::cout << reply.dump() << std::endl;
             }
         }
-    } catch (const std::exception& error) {
+    } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';
         return 1;
     }

@@ -39,4 +39,4 @@ runtime = "python3"
 entrypoint = "bot.py"
 ```
 
-Use `runtime = "native"` for a Linux x86-64 executable. The entrypoint is a regular file addressed by a bundle-relative path with forward slashes. ZIPs can use stored or deflate compression. Upload preparation and runtime checks use a 25 MiB ZIP limit, a 100 MiB expanded limit, and a 4,096-entry limit. Paths that traverse outside the bundle, symlinks, and duplicate ZIP paths are rejected.
+Use `runtime = "native"` for a Linux x86-64 executable. The entrypoint is a regular file addressed by a bundle-relative path with forward slashes. ZIPs can use stored or deflate compression. Upload preparation and runtime checks use a 25 MiB ZIP limit, a 100 MiB expanded limit, and a 4,096-entry limit. Archives with conflicting file headers, overlapping entries, duplicate paths, symlinks, or paths outside the bundle are rejected.

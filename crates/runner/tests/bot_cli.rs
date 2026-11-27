@@ -343,3 +343,77 @@ for line in sys.stdin:
     assert_eq!(fs::read_to_string(completed).unwrap(), "120\n120\n");
     assert!(!root.path().join("state").exists());
 }
+
+#[test]
+fn practice_checks_and_plays_with_default_opponents() {
+    let folder = fixture(STARTER);
+    fs::write(folder.path().join("pokerbots_sdk.py"), SDK).unwrap();
+    let run = cli(&["practice", folder.path().to_str().unwrap()]);
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let score = String::from_utf8(run.stdout).unwrap();
+    assert_eq!(score.lines().count(), 7);
+    assert!(score
+        .lines()
+        .skip(1)
+        .all(|line| line.split('\t').nth(2) == Some("120")));
+    let diagnostics = String::from_utf8(run.stderr).unwrap();
+    assert!(diagnostics.contains("Check passed"));
+    assert!(diagnostics.contains("zero substitutions"));
+}
+
+#[test]
+fn public_log_links_a_substitution_to_the_action_history() {
+    let root = fixture(&script("        sys.exit(1)"));
+    let scratch = tempfile::tempdir().unwrap();
+    let log = scratch.path().join("hands.jsonl");
+    let run = simulate(root.path(), Some(&log));
+    assert!(run.status.success());
+    let records = fs::read_to_string(log).unwrap();
+    let mut found = 0;
+    for line in records.lines() {
+        let hand: serde_json::Value = serde_json::from_str(line).unwrap();
+        for item in hand["substitutions"].as_array().unwrap() {
+            let index = usize::try_from(item["action_number"].as_u64().unwrap()).unwrap();
+            let action = &hand["history"][index - 1];
+            assert_eq!(item["seat"], action["seat"]);
+            assert_eq!(item["entrant"], 1);
+            assert!(matches!(
+                action["action"]["kind"].as_str(),
+                Some("check" | "fold")
+            ));
+            found += 1;
+        }
+    }
+    assert!(found >= 120);
+    assert!(!records.contains("hole_cards"));
+}
+
+#[test]
+fn package_builds_a_checkable_zip_and_refuses_to_overwrite_it() {
+    let folder = fixture(STARTER);
+    fs::write(folder.path().join("pokerbots_sdk.py"), SDK).unwrap();
+    fs::create_dir(folder.path().join("data")).unwrap();
+    fs::write(folder.path().join("data/help.txt"), "starter notes").unwrap();
+    let output = tempfile::tempdir().unwrap();
+    let archive = output.path().join("submission.zip");
+    let args = [
+        "package",
+        folder.path().to_str().unwrap(),
+        "--output",
+        archive.to_str().unwrap(),
+    ];
+    let packed = cli(&args);
+    assert!(
+        packed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&packed.stderr)
+    );
+    let bytes = fs::read(&archive).unwrap();
+    assert!(check(&archive).status.success());
+    assert!(!cli(&args).status.success());
+    assert_eq!(fs::read(&archive).unwrap(), bytes);
+}

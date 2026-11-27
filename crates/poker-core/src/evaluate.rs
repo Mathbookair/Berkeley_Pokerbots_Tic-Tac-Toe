@@ -97,16 +97,20 @@ impl fmt::Display for HandCategory {
 }
 
 /// Groups sorted by count and then rank, both descending.
-fn group_ranks(sorted_desc: &[Rank]) -> Vec<(Rank, u8)> {
-    let mut groups: Vec<(Rank, u8)> = Vec::with_capacity(5);
-    for &r in sorted_desc {
-        if let Some(g) = groups.iter_mut().find(|g| g.0 == r) {
-            g.1 += 1;
+fn group_ranks(sorted_desc: &[Rank; 5]) -> [(Rank, u8); 5] {
+    let mut groups = [(Rank::Two, 0); 5];
+    groups[0] = (sorted_desc[0], 1);
+    let mut used = 1;
+    for &rank in &sorted_desc[1..] {
+        let last = &mut groups[used - 1];
+        if last.0 == rank {
+            last.1 += 1;
         } else {
-            groups.push((r, 1));
+            groups[used] = (rank, 1);
+            used += 1;
         }
     }
-    groups.sort_by(|a, b| b.1.cmp(&a.1).then(b.0.cmp(&a.0)));
+    groups[..used].sort_unstable_by(|a, b| b.1.cmp(&a.1).then(b.0.cmp(&a.0)));
     groups
 }
 
@@ -238,5 +242,31 @@ mod tests {
         assert!(ev("Ks Kd Qh Qc 2s") > ev("Ks Kd Jh Jc As"));
         assert!(ev("As Ks Qs 9s 2s") > ev("As Ks Qs 8s 7s"));
         assert_eq!(ev("As Kd Qh Jc 9s"), ev("Ah Kc Qd Js 9d"));
+    }
+
+    #[test]
+    fn exhaustive_five_card_categories_match_known_distribution() {
+        let cards = Card::all();
+        let mut counts = [0_u32; 9];
+        let mut ranks = std::collections::HashSet::new();
+        for a in 0..cards.len() {
+            for b in a + 1..cards.len() {
+                for c in b + 1..cards.len() {
+                    for d in c + 1..cards.len() {
+                        for e in d + 1..cards.len() {
+                            let strength =
+                                evaluate_five([cards[a], cards[b], cards[c], cards[d], cards[e]]);
+                            counts[strength.category() as usize] += 1;
+                            ranks.insert(strength);
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!(
+            counts,
+            [1_302_540, 1_098_240, 123_552, 54_912, 10_200, 5_108, 3_744, 624, 40]
+        );
+        assert_eq!(ranks.len(), 7_462);
     }
 }

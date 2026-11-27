@@ -16,7 +16,10 @@ def run(act, on_result=None):
     if not hello:
         return
     message = json.loads(hello)
-    if message.get("type") != "hello" or message.get("protocol_version") != PROTOCOL_VERSION:
+    if (
+        message.get("type") != "hello"
+        or message.get("protocol_version") != PROTOCOL_VERSION
+    ):
         raise ValueError("expected hello with protocol_version 1")
     _send({"type": "ready", "protocol_version": PROTOCOL_VERSION})
 
@@ -24,11 +27,13 @@ def run(act, on_result=None):
         message = json.loads(line)
         kind = message["type"]
         if kind == "request_action":
-            _send({
-                "type": "action",
-                "request_id": message["request_id"],
-                "action": act(message["context"], message["legal"]),
-            })
+            _send(
+                {
+                    "type": "action",
+                    "request_id": message["request_id"],
+                    "action": act(message["context"], message["legal"]),
+                }
+            )
         elif kind == "hand_result" and on_result is not None:
             on_result(message)
         elif kind == "goodbye":

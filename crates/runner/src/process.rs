@@ -12,7 +12,7 @@ use tempfile::TempDir;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, ChildStdout};
 use tokio::task::JoinHandle;
-use tokio::time::{sleep, timeout};
+use tokio::time::timeout;
 
 pub(crate) const READY_TIMEOUT: Duration = Duration::from_secs(5);
 const DECISION_MS: u32 = 100;
@@ -202,8 +202,13 @@ impl Process {
         if self.active {
             let _ = self.send(&EngineMessage::Goodbye, SHUTDOWN_GRACE).await;
             self.stdin.take();
-            // Keep the process group leader unreaped until descendants have been signalled.
-            sleep(SHUTDOWN_GRACE).await;
+            // EOF lets a well-behaved bot finish immediately. Keep the group leader
+            // unreaped until descendants have been signalled, even if stdout already closed.
+            let _ = timeout(
+                SHUTDOWN_GRACE,
+                tokio::io::copy(&mut self.stdout, &mut tokio::io::sink()),
+            )
+            .await;
             self.disable();
         }
         let _ = self.child.wait().await;

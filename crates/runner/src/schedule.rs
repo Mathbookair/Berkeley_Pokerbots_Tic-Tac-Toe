@@ -15,6 +15,10 @@ pub enum ScheduleError {
     TooFewBots(usize),
     #[error("the block count must be positive")]
     NoBlocks,
+    #[error("hands per block and target table hands must be positive")]
+    NoHands,
+    #[error("target requires more than {0} blocks", u32::MAX)]
+    TooManyBlocks,
     #[error(
         "{entrants} bots require a multiple of {cycle} blocks for equal hand counts, got {blocks}"
     )]
@@ -33,6 +37,26 @@ pub struct Schedule {
 }
 
 impl Schedule {
+    /// Round a minimum table-hand count up to the first complete bye cycle.
+    pub fn blocks_for_target(
+        entrants: usize,
+        hands_per_block: u32,
+        min_table_hands: u64,
+    ) -> Result<u32, ScheduleError> {
+        if entrants < SEATS {
+            return Err(ScheduleError::TooFewBots(entrants));
+        }
+        if hands_per_block == 0 || min_table_hands == 0 {
+            return Err(ScheduleError::NoHands);
+        }
+        let cycle = bye_cycle(entrants) as u128;
+        let per_cycle = cycle
+            .saturating_mul((entrants / SEATS) as u128)
+            .saturating_mul(u128::from(hands_per_block));
+        let blocks = u128::from(min_table_hands).div_ceil(per_cycle) * cycle;
+        u32::try_from(blocks).map_err(|_| ScheduleError::TooManyBlocks)
+    }
+
     pub fn new(entrants: usize, blocks: u32, seed: u64) -> Result<Self, ScheduleError> {
         if entrants < SEATS {
             return Err(ScheduleError::TooFewBots(entrants));
@@ -41,7 +65,7 @@ impl Schedule {
             return Err(ScheduleError::NoBlocks);
         }
         let byes = entrants % SEATS;
-        let cycle = entrants / gcd(entrants, byes);
+        let cycle = bye_cycle(entrants);
         if !(u64::from(blocks)).is_multiple_of(cycle as u64) {
             return Err(ScheduleError::IncompleteCycle {
                 entrants,
@@ -81,6 +105,10 @@ impl Iterator for Schedule {
     }
 }
 
+fn bye_cycle(entrants: usize) -> usize {
+    entrants / gcd(entrants, entrants % SEATS)
+}
+
 fn gcd(mut left: usize, mut right: usize) -> usize {
     while right != 0 {
         (left, right) = (right, left % right);
@@ -116,6 +144,18 @@ mod tests {
         assert_eq!(
             blocks,
             Schedule::new(12, 2, 42).unwrap().collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn table_hand_targets_round_up_to_complete_bye_cycles() {
+        assert_eq!(Schedule::blocks_for_target(30, 1_000, 2_000_000), Ok(400));
+        assert_eq!(Schedule::blocks_for_target(50, 1_000, 2_000_000), Ok(250));
+        assert_eq!(Schedule::blocks_for_target(53, 1_000, 2_000_000), Ok(265));
+        assert_eq!(Schedule::blocks_for_target(7, 1_000, 7_001), Ok(14));
+        assert_eq!(
+            Schedule::blocks_for_target(6, 1, u64::MAX),
+            Err(ScheduleError::TooManyBlocks)
         );
     }
 

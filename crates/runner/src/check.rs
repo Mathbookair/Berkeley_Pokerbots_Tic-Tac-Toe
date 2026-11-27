@@ -1,4 +1,5 @@
 use crate::process::{Fault, LaunchError, Process};
+use crate::simulate::FaultLocation;
 use crate::Bundle;
 use poker_core::{Action, Card, Deck, Hand, Street, CHIPS_PER_BB};
 
@@ -23,21 +24,28 @@ impl From<LaunchError> for CheckError {
 
 pub async fn check_bot(bundle: &Bundle) -> Result<(), CheckError> {
     let mut process = Process::start(bundle)?;
-    let result = match process.ready(1, 1).await {
-        Ok(()) => check_decisions(&mut process)
-            .await
-            .map_err(|error| ("decision", error)),
-        Err(error) => Err(("handshake", error)),
-    };
+    let result = check_protocol(&mut process).await;
     process.shutdown().await;
-    result.map_err(|(stage, error)| CheckError {
-        stage,
+    result.map_err(|(location, error)| CheckError {
+        stage: if matches!(location, FaultLocation::Handshake) {
+            "handshake"
+        } else {
+            "decision"
+        },
         message: error.to_string().chars().take(512).collect(),
         stderr_tail: process.stderr_tail(),
     })
 }
 
-async fn check_decisions(process: &mut Process) -> Result<(), Fault> {
+pub(crate) async fn check_protocol(process: &mut Process) -> Result<(), (FaultLocation, Fault)> {
+    process
+        .ready(1, 1)
+        .await
+        .map_err(|error| (FaultLocation::Handshake, error))?;
+    check_decisions(process).await
+}
+
+async fn check_decisions(process: &mut Process) -> Result<(), (FaultLocation, Fault)> {
     for (hand_number, facing_bet, button) in [(1, false, 0), (2, true, 5)] {
         let deck = Deck::from_cards(Card::all()).expect("standard deck is unique");
         let mut hand = Hand::start(deck, button).expect("valid scripted hand");
@@ -49,7 +57,19 @@ async fn check_decisions(process: &mut Process) -> Result<(), Fault> {
             let decision = hand.decision().expect("scripted decision exists");
             debug_assert_eq!(decision.seat, 1);
             debug_assert_eq!(decision.street, checked_street);
-            process.action(hand_number, &decision).await?;
+            process
+                .action(hand_number, &decision)
+                .await
+                .map_err(|error| {
+                    (
+                        FaultLocation::Decision {
+                            hand: hand_number,
+                            street: decision.street,
+                            action: decision.history.len() + 1,
+                        },
+                        error,
+                    )
+                })?;
             // Follow the script even when a legal bot response would end its participation.
             while let Some(decision) = hand
                 .decision()
@@ -70,7 +90,8 @@ async fn check_decisions(process: &mut Process) -> Result<(), Fault> {
                 1,
                 hand.result().expect("scripted hand completed"),
             )
-            .await?;
+            .await
+            .map_err(|error| (FaultLocation::HandResult { hand: hand_number }, error))?;
     }
     Ok(())
 }

@@ -28,8 +28,8 @@ jobs:
           tools="$RUNNER_TEMP/pokerbots-format"
           python3 -m venv "$tools"
           "$tools/bin/python" -m pip install --disable-pip-version-check ruff==0.15.16 clang-format==21.1.8
-          "$tools/bin/ruff" format --check starters/python scripts/benchmark.py
-          "$tools/bin/ruff" check starters/python scripts/benchmark.py
+          "$tools/bin/ruff" format --check starters/python scripts deploy/submission-worker
+          "$tools/bin/ruff" check starters/python scripts deploy/submission-worker
           "$tools/bin/clang-format" --dry-run --Werror starters/cpp/bot.cpp
           sh -n starters/cpp/build.sh
       - name: Run the README demo
@@ -53,7 +53,7 @@ jobs:
           "$runner" package "$scratch/cpp-bundle" --output "$scratch/cpp.zip"
           for bundle in starters/python "$scratch/python.zip" starters/cpp "$scratch/cpp.zip"; do
             "$runner" practice "$bundle" > "$scratch/scores.tsv"
-            awk -F '\t' 'NR > 1 && ($3 != 120 || $6 != 0) { exit 1 } END { if (NR != 7) exit 1 }' "$scratch/scores.tsv"
+            awk -F '\t' 'NR > 1 && ($3 != 100 || $6 != 0) { exit 1 } END { if (NR != 7) exit 1 }' "$scratch/scores.tsv"
           done
       - name: Upload tested local runner and bundles
         uses: actions/upload-artifact@v6
@@ -64,6 +64,66 @@ jobs:
             ${{ runner.temp }}/pokerbots-artifacts/pokerbots-linux-x86_64.tar.gz
             ${{ runner.temp }}/pokerbots-artifacts/python.zip
             ${{ runner.temp }}/pokerbots-artifacts/cpp.zip
+
+  macos-practice:
+    name: macOS practice (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: cargo build --locked -p runner
+      - name: Practice the exact Python ZIP and read its log
+        shell: bash
+        run: |
+          runner="$PWD/target/debug/pokerbots"
+          submission="$RUNNER_TEMP/python.zip"
+          log="$RUNNER_TEMP/hands.jsonl"
+          "$runner" package starters/python --output "$submission"
+          "$runner" practice "$submission" --hand-log "$log" > "$RUNNER_TEMP/scores.tsv"
+          awk -F '\t' 'NR > 1 && ($3 != 100 || $6 != 0) { exit 1 } END { if (NR != 7) exit 1 }' "$RUNNER_TEMP/scores.tsv"
+          python3 -c 'import json,sys; hands=[json.loads(line) for line in open(sys.argv[1])]; assert [hand["hand"] for hand in hands] == list(range(1,101))' "$log"
+
+  submission-worker:
+    name: Isolated submission worker
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install pinned gVisor
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 https://storage.googleapis.com/gvisor/releases/release/20260413.0/x86_64/runsc --output runsc
+          printf '%s  %s\n' 12f98f1305ea883a5cf68d158877b26e011348100211fa65cc01f91af25d6777ddf84893a4945dceb133346a5e045719d98da353fdc30d67e9f697f2483cf8d0 runsc | sha512sum --check
+          sudo install -m 0755 runsc /usr/local/bin/runsc
+          sudo /usr/local/bin/runsc install -- --gvisor-marker-file=true --network=none
+          sudo systemctl restart docker
+          docker info --format '{{json .Runtimes}}'
+      - name: Build runner, runtime image and starter ZIPs
+        shell: bash
+        run: |
+          docker build --iidfile "$RUNNER_TEMP/pokerbots-image-id" deploy/submission-worker
+          cargo build --locked -p runner
+          sh starters/cpp/build.sh
+          runner="$PWD/target/debug/pokerbots"
+          "$runner" package starters/python --output "$RUNNER_TEMP/python.zip"
+          "$runner" package starters/cpp --output "$RUNNER_TEMP/cpp.zip"
+      - name: Validate trusted fixtures under gVisor
+        env:
+          POKERBOTS_VALIDATION_SEED: "6067056174404659646"
+        run: |
+          python3 scripts/test-submission-worker.py \
+            --runner "$PWD/target/debug/pokerbots" \
+            --image "$(cat "$RUNNER_TEMP/pokerbots-image-id")" \
+            "$RUNNER_TEMP/python.zip" "$RUNNER_TEMP/cpp.zip"
 
   dependency-audit:
     runs-on: ubuntu-latest

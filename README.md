@@ -14,11 +14,11 @@ cargo run --locked -p runner --bin pokerbots -- simulate \
   --blocks 2 --seed 42
 ```
 
-The simulator plays 120 hands per table per block. It reshuffles the active entrants after each block. This example plays 480 table hands and gives every entrant 240 hands. With seven entrants, use a multiple of seven blocks so that all entrants get the same number of byes. Each repeated `--bot` creates a separate entrant. See the [rules](docs/rules.md) for chip accounting and scoring.
+The simulator defaults to 1,000 hands per table block and reshuffles the active entrants after each block. This example plays 4,000 table hands and gives every entrant 2,000 hands. With seven entrants, use a multiple of seven blocks so that all entrants get the same number of byes. Each repeated `--bot` creates a separate entrant. See the [rules](docs/rules.md) for chip accounting and scoring.
 
 ## Run your own bot
 
-Start with the [participant quickstart](docs/bot-quickstart.md), which includes Python and C++ examples. The CLI accepts a folder or ZIP containing a root `bot.toml` and uses the same [versioned bot protocol](docs/bot-protocol.md) for both languages.
+Start with the [participant quickstart](docs/bot-quickstart.md) for Python and C++ examples and Windows, macOS, and Linux setup. The CLI accepts a folder or ZIP containing a root `bot.toml` and uses the same [versioned bot protocol](docs/bot-protocol.md) for both languages.
 
 ```bash
 cargo build --locked -p runner
@@ -53,7 +53,7 @@ The engine, runner, and bot protocol use Rust. The hosted service will use Axum.
 
 A bot reads JSON Lines on stdin, writes replies on stdout, and sends diagnostics to stderr. The protocol includes `hello` / `ready`, `request_action` / `action`, `hand_result`, and `goodbye`. Each request supplies a request ID, deadline, the bot’s four cards, the nine board cells in row-major order, public stacks and hand history, and legal actions with bet-to and raise-to bounds. Use `null` for unrevealed cells. Keep deck seeds and opponents’ unrevealed cards inside the engine.
 
-The hosted design uses gVisor on dedicated Linux workers. Use pinned runtime images, unprivileged execution, disabled networking, read-only submission mounts, and bounded writable space and output. Start with 512 MiB, one vCPU, a five-second ready handshake, and 100 ms per decision. Validate these settings before registration opens and publish them for all entrants. Substitute check when legal and fold otherwise for illegal, malformed, or timed-out decisions. A bot-attributable crash uses that fallback for the remainder of the session. A worker fault triggers a retry.
+The [staff submission validator](docs/submission-worker.md) uses gVisor on dedicated Linux x86-64 workers for a 100-hand trial. Use pinned runtime images, unprivileged execution, disabled networking, read-only submission mounts, and bounded writable space and output. Start with 512 MiB, one vCPU, a five-second ready handshake, and 100 ms per decision. Validate these settings before registration opens and publish them for all entrants. Substitute check when legal and fold otherwise for illegal, malformed, or timed-out decisions. A bot-attributable crash uses that fallback for the remainder of the session. A worker fault triggers a retry.
 
 ## Bot creation and submission
 
@@ -67,7 +67,7 @@ GitHub hosts source, rules, releases, and an optional participant workflow that 
 
 ## Official run and scoring
 
-Seat exactly six entrants at each table. Play 120 hands per table in each block, then reshuffle opponents and seats. The dealer button still rotates after every hand. If the roster does not divide evenly into full tables, rotate byes in complete cycles so each entrant plays the same number of hands. Finish the official run at a cycle boundary after at least two million table hands. Hosted sessions will use one process per entrant for each block they play.
+Seat exactly six entrants at each table. Play 1,000 hands per table in each block, then reshuffle opponents and seats. The dealer button still rotates after every hand. If the roster does not divide evenly into full tables, rotate byes in complete cycles so each entrant plays the same number of hands. Use `simulate --min-table-hands 2000000` with the official roster and seed to stop at the first complete cycle with at least two million table hands. Hosted sessions will use one process per entrant for each block they play.
 
 Persist each session’s roster, digests, and private deal seed. Derive deal and seating randomness separately. Use renewable leases and accept results only from the current attempt. Retry worker failures using the same roster and deal seed. Require exactly one committed result per session before publication.
 

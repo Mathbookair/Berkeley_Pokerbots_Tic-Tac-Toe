@@ -12,7 +12,7 @@ import subprocess
 import sys
 import time
 
-HANDS_PER_BLOCK = 120
+HANDS_PER_BLOCK = 1_000
 SEATS_PER_TABLE = 6
 TARGET = 2_000_000
 
@@ -24,12 +24,14 @@ def positive_int(text):
     return value
 
 
-def benchmark(runner, bots, blocks, seed, jobs):
+def benchmark(runner, bots, blocks, seed, jobs, hands_per_block):
     command = [
         str(runner),
         "simulate",
         "--blocks",
         str(blocks),
+        "--hands-per-block",
+        str(hands_per_block),
         "--seed",
         str(seed),
     ]
@@ -43,7 +45,7 @@ def benchmark(runner, bots, blocks, seed, jobs):
             result.stderr.strip() or f"runner exited {result.returncode}"
         )
     rows = [line.split("\t") for line in result.stdout.splitlines()[1:]]
-    hands = blocks * HANDS_PER_BLOCK * (len(bots) // SEATS_PER_TABLE)
+    hands = blocks * hands_per_block * (len(bots) // SEATS_PER_TABLE)
     expected_per_entrant = hands * SEATS_PER_TABLE // len(bots)
     if (
         len(rows) != len(bots)
@@ -77,6 +79,7 @@ def main():
         default=12_000,
         help="total table hands, rounded up to a complete bye cycle",
     )
+    parser.add_argument("--hands-per-block", type=positive_int, default=HANDS_PER_BLOCK)
     parser.add_argument("--entrants", type=positive_int, default=6)
     parser.add_argument(
         "--jobs", type=positive_int, default=1, help="parallel tables per simulator"
@@ -107,12 +110,14 @@ def main():
         "python": [python] * 6,
         "native": [native] * 6,
     }[args.profile]
+    if args.hands_per_block > 2_000:
+        parser.error("--hands-per-block cannot exceed 2,000")
     if args.entrants < SEATS_PER_TABLE:
         parser.error("--entrants must be at least six")
     bots = list(islice(cycle(profile), args.entrants))
     table_count, byes = divmod(args.entrants, SEATS_PER_TABLE)
     cycle_blocks = args.entrants // gcd(args.entrants, byes)
-    hands_per_cycle = HANDS_PER_BLOCK * table_count * cycle_blocks
+    hands_per_cycle = args.hands_per_block * table_count * cycle_blocks
     cycles = (args.hands + hands_per_cycle - 1) // hands_per_cycle
     if args.workers > cycles:
         parser.error("--workers cannot exceed the number of complete bye cycles")
@@ -133,6 +138,7 @@ def main():
                     batch,
                     (args.seed + index) % 2**64,
                     args.jobs,
+                    args.hands_per_block,
                 )
                 for index, batch in enumerate(batches(blocks, batch_limit))
             }
@@ -160,6 +166,7 @@ def main():
                 "entrants_per_worker": args.entrants,
                 "jobs_per_worker": min(args.jobs, table_count),
                 "logical_cpus_visible": os.cpu_count(),
+                "hands_per_block": args.hands_per_block,
                 "table_hands": hands,
                 "seconds": round(seconds, 3),
                 "hands_per_second": round(rate, 3),

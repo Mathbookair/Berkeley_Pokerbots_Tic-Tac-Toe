@@ -34,8 +34,8 @@ Score each player's best standard high hand using exactly two private cards and 
 
 ## Table rotation and scoring
 
-Each table plays 120 hands with the same six entrants. The active field then receives a fresh seeded shuffle of opponents and seats. With a single table, the six entrants are reseated. Stacks reset before every hand regardless of the previous hand's outcome.
+Each table plays 1,000 hands with the same six entrants. Bots can retain memory for the entire block. The starting button advances by one seat per block and per table index, then rotates each hand. The active field then receives a fresh seeded shuffle of opponents and seats. With a single table, the six entrants are reseated. Stacks reset before every hand regardless of the previous hand's outcome.
 
-When the roster size is not divisible by six, some entrants sit out each block. Let `N` be the number of entrants and `r = N mod 6`. For `r > 0`, select `r` consecutive entrants from a seeded circular roster for each block and advance the selection by `r`. A cycle takes `N / gcd(N, r)` blocks. Run complete cycles so all entrants play the same number of hands. With seven entrants, each plays six of seven blocks, or 720 hands.
+When the roster size is not divisible by six, some entrants sit out each block. Let `N` be the number of entrants and `r = N mod 6`. For `r > 0`, select `r` consecutive entrants from a seeded circular roster for each block and advance the selection by `r`. A cycle takes `N / gcd(N, r)` blocks. Run complete cycles so all entrants play the same number of hands. The official run ends at the first complete cycle that reaches at least two million table hands. With seven entrants, each plays six of seven blocks, or 6,000 hands.
 
 Net chips for a hand are the final stack minus 10,000, which includes the ante in the result. Sum these deltas across hands. Compute `BB/100 = 100 × net chips ÷ (100 × hands played)`. A bye contributes neither chips nor hands. Compare the exact scores before rounding for display.

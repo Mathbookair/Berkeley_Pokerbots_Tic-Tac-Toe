@@ -1,4 +1,4 @@
-//! Bounded stdio transport for trusted local bot processes.
+//! Bounded stdio transport for local and sandboxed bot processes.
 
 use crate::bundle::{Bundle, BundleError};
 use bot_protocol::{BotMessage, EngineMessage, MAX_LINE_BYTES, VERSION};
@@ -6,11 +6,14 @@ use poker_core::{Action, Decision, HandResult};
 use std::collections::VecDeque;
 use std::io;
 use std::process::Stdio;
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc, Mutex,
+};
 use std::time::Duration;
 use tempfile::TempDir;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{Child, ChildStdin, ChildStdout};
+use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
@@ -18,7 +21,11 @@ pub(crate) const READY_TIMEOUT: Duration = Duration::from_secs(5);
 const DECISION_MS: u32 = 100;
 const DECISION_TIMEOUT: Duration = Duration::from_millis(DECISION_MS as u64);
 const SHUTDOWN_GRACE: Duration = Duration::from_millis(50);
-const STDERR_LIMIT: usize = 8192;
+const STDERR_TAIL_BYTES: usize = 8 * 1024;
+const SANDBOX_STDERR_BYTES: usize = 1024 * 1024;
+const SANDBOX_STDOUT_BYTES: usize = 16 * 1024 * 1024;
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+const SANDBOX_SHUTDOWN: Duration = Duration::from_secs(1);
 
 #[derive(Debug, thiserror::Error)]
 pub enum LaunchError {
@@ -44,6 +51,11 @@ pub(crate) enum Fault {
     Malformed(serde_json::Error),
     #[error("bot protocol line exceeds 1 MiB")]
     Oversize,
+    #[error("bot exceeded its total output limit")]
+    OutputLimit,
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[error("bot did not exit after goodbye")]
+    ShutdownTimeout,
     #[error("expected {0}")]
     Unexpected(&'static str),
     #[error("illegal action {0:?}")]
@@ -51,10 +63,30 @@ pub(crate) enum Fault {
 }
 
 impl Fault {
+    pub(crate) fn code(&self) -> &'static str {
+        match self {
+            Self::Timeout => "decision_timeout",
+            Self::ReadyTimeout => "ready_timeout",
+            Self::WriteTimeout => "input_timeout",
+            Self::Closed(_) | Self::Incomplete => "stream_closed",
+            Self::Malformed(_) => "malformed_reply",
+            Self::Oversize => "line_limit",
+            Self::OutputLimit => "output_limit",
+            #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+            Self::ShutdownTimeout => "shutdown_timeout",
+            Self::Unexpected(_) => "unexpected_reply",
+            Self::Illegal(_) => "illegal_action",
+        }
+    }
+
     pub(crate) fn ends_session(&self) -> bool {
         matches!(
             self,
-            Self::Incomplete | Self::Oversize | Self::WriteTimeout | Self::Closed(_)
+            Self::Incomplete
+                | Self::Oversize
+                | Self::WriteTimeout
+                | Self::Closed(_)
+                | Self::OutputLimit
         )
     }
 }
@@ -70,7 +102,9 @@ pub(crate) struct Process {
     drain: JoinHandle<()>,
     request_id: u64,
     active: bool,
-    _workdir: TempDir,
+    _workdir: Option<TempDir>,
+    stderr_limit_reached: Arc<AtomicBool>,
+    sandbox_stdout_left: Option<usize>,
 }
 
 impl Process {
@@ -78,7 +112,17 @@ impl Process {
         let workdir = tempfile::Builder::new()
             .prefix("pokerbots-session-")
             .tempdir()?;
-        let mut command = bundle.command(workdir.path())?;
+        let command = bundle.command(workdir.path())?;
+        Self::spawn(command, Some(workdir)).map_err(LaunchError::Io)
+    }
+
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    pub(crate) fn attach(command: Command) -> io::Result<Self> {
+        Self::spawn(command, None)
+    }
+
+    fn spawn(mut command: Command, workdir: Option<TempDir>) -> io::Result<Self> {
+        let hosted = workdir.is_none();
         command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -90,13 +134,21 @@ impl Process {
         let stdin = child.stdin.take().expect("stdin is piped");
         let stdout = child.stdout.take().expect("stdout is piped");
         let mut errors = child.stderr.take().expect("stderr is piped");
-        let stderr = Arc::new(Mutex::new(VecDeque::with_capacity(STDERR_LIMIT)));
+        let stderr = Arc::new(Mutex::new(VecDeque::with_capacity(STDERR_TAIL_BYTES)));
         let tail = Arc::clone(&stderr);
+        let stderr_limit_reached = Arc::new(AtomicBool::new(false));
+        let exceeded = Arc::clone(&stderr_limit_reached);
         let drain = tokio::spawn(async move {
             let mut chunk = [0; 4096];
+            let mut total = 0_usize;
             while let Ok(used @ 1..) = errors.read(&mut chunk).await {
+                total = total.saturating_add(used);
+                if hosted && total > SANDBOX_STDERR_BYTES {
+                    exceeded.store(true, Ordering::Relaxed);
+                    break;
+                }
                 let mut tail = tail.lock().expect("tail lock");
-                let discard = (tail.len() + used).saturating_sub(STDERR_LIMIT);
+                let discard = (tail.len() + used).saturating_sub(STDERR_TAIL_BYTES);
                 tail.drain(..discard);
                 tail.extend(&chunk[..used]);
             }
@@ -114,6 +166,8 @@ impl Process {
             request_id: 0,
             active: true,
             _workdir: workdir,
+            stderr_limit_reached,
+            sandbox_stdout_left: hosted.then_some(SANDBOX_STDOUT_BYTES),
         })
     }
 
@@ -184,7 +238,13 @@ impl Process {
     pub(crate) fn disable(&mut self) {
         self.active = false;
         self.stdin.take();
-        self.kill();
+        if self.sandbox_stdout_left.is_none() {
+            self.kill();
+        }
+    }
+
+    pub(crate) fn output_limit_reached(&self) -> bool {
+        self.stderr_limit_reached.load(Ordering::Relaxed)
     }
 
     pub(crate) fn stderr_tail(&self) -> String {
@@ -195,7 +255,9 @@ impl Process {
             .iter()
             .copied()
             .collect();
-        String::from_utf8_lossy(&bytes).into_owned()
+        let mut text = String::from_utf8_lossy(&bytes).into_owned();
+        text.truncate(text.floor_char_boundary(STDERR_TAIL_BYTES));
+        text
     }
 
     pub(crate) async fn shutdown(&mut self) {
@@ -217,7 +279,39 @@ impl Process {
         }
     }
 
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    pub(crate) async fn finish_sandbox(&mut self) -> Result<(), Fault> {
+        let finishing = async {
+            self.send(&EngineMessage::Goodbye, SANDBOX_SHUTDOWN).await?;
+            self.stdin.take();
+            loop {
+                let length = self.stdout.fill_buf().await.map_err(Fault::Closed)?.len();
+                if length == 0 {
+                    break;
+                }
+                charge_stdout(&mut self.sandbox_stdout_left, length)?;
+                self.stdout.consume(length);
+            }
+            self.child.wait().await.map_err(Fault::Closed)?;
+            #[cfg(unix)]
+            {
+                self.group = None;
+            }
+            let _ = (&mut self.drain).await;
+            if self.output_limit_reached() {
+                return Err(Fault::OutputLimit);
+            }
+            Ok(())
+        };
+        timeout(SANDBOX_SHUTDOWN, finishing)
+            .await
+            .map_err(|_| Fault::ShutdownTimeout)?
+    }
+
     async fn send(&mut self, message: &EngineMessage, budget: Duration) -> Result<(), Fault> {
+        if self.output_limit_reached() {
+            return Err(Fault::OutputLimit);
+        }
         let mut bytes = serde_json::to_vec(message).expect("wire messages are serializable");
         bytes.push(b'\n');
         let stdin = self
@@ -232,6 +326,9 @@ impl Process {
 
     async fn read(&mut self) -> Result<BotMessage, Fault> {
         loop {
+            if self.output_limit_reached() {
+                return Err(Fault::OutputLimit);
+            }
             let chunk = self.stdout.fill_buf().await.map_err(Fault::Closed)?;
             if chunk.is_empty() {
                 return Err(Fault::Incomplete);
@@ -242,7 +339,9 @@ impl Process {
                 return Err(Fault::Oversize);
             }
             self.pending.extend_from_slice(&chunk[..length]);
-            self.stdout.consume(length + usize::from(newline.is_some()));
+            let consumed = length + usize::from(newline.is_some());
+            charge_stdout(&mut self.sandbox_stdout_left, consumed)?;
+            self.stdout.consume(consumed);
             if newline.is_some() {
                 let message = serde_json::from_slice(&self.pending).map_err(Fault::Malformed);
                 self.pending.clear();
@@ -261,6 +360,16 @@ impl Process {
         }
         let _ = self.child.start_kill();
     }
+}
+
+fn charge_stdout(left: &mut Option<usize>, consumed: usize) -> Result<(), Fault> {
+    if let Some(left) = left {
+        if consumed > *left {
+            return Err(Fault::OutputLimit);
+        }
+        *left -= consumed;
+    }
+    Ok(())
 }
 
 impl Drop for Process {

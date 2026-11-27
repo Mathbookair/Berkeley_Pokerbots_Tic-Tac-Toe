@@ -66,8 +66,25 @@ for line in sys.stdin:
 fn simulate(path: &Path, log: Option<&Path>) -> Output {
     let bundle = format!("bundle:{}", path.display());
     let mut args = vec![
-        "simulate", "--bot", &bundle, "--bot", "call", "--bot", "raise", "--bot", "fold", "--bot",
-        "call", "--bot", "fold", "--blocks", "1", "--seed", "42",
+        "simulate",
+        "--bot",
+        &bundle,
+        "--bot",
+        "call",
+        "--bot",
+        "raise",
+        "--bot",
+        "fold",
+        "--bot",
+        "call",
+        "--bot",
+        "fold",
+        "--blocks",
+        "1",
+        "--seed",
+        "42",
+        "--hands-per-block",
+        "100",
     ];
     if let Some(log) = log {
         args.extend(["--hand-log", log.to_str().unwrap()]);
@@ -126,7 +143,7 @@ fn python_folder_and_exact_zip_play_the_same_match() {
     assert_eq!(scores(&from_folder), scores(&from_zip));
     assert!(scores(&from_zip)
         .iter()
-        .all(|row| row[1] == "120" && row[4] == "0"));
+        .all(|row| row[1] == "100" && row[4] == "0"));
     assert_eq!(
         scores(&from_zip)
             .iter()
@@ -136,7 +153,7 @@ fn python_folder_and_exact_zip_play_the_same_match() {
     );
 
     let log = fs::read_to_string(&hand_log).unwrap();
-    assert_eq!(log.lines().count(), 120);
+    assert_eq!(log.lines().count(), 100);
     assert!(!log.contains("hole_cards") && !log.contains("seed"));
     assert!(log.lines().all(|line| {
         let hand: serde_json::Value = serde_json::from_str(line).unwrap();
@@ -204,7 +221,7 @@ fn crash_substitutes_for_the_block_and_keeps_a_bounded_stderr_tail() {
             .unwrap()
             .parse::<usize>()
             .unwrap()
-            >= 120
+            >= 100
     );
 }
 
@@ -341,7 +358,7 @@ for line in sys.stdin:
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    assert_eq!(fs::read_to_string(completed).unwrap(), "120\n120\n");
+    assert_eq!(fs::read_to_string(completed).unwrap(), "1000\n1000\n");
     assert!(!root.path().join("state").exists());
 }
 
@@ -360,7 +377,7 @@ fn practice_checks_and_plays_with_default_opponents() {
     assert!(score
         .lines()
         .skip(1)
-        .all(|line| line.split('\t').nth(2) == Some("120")));
+        .all(|line| line.split('\t').nth(2) == Some("100")));
     let diagnostics = String::from_utf8(run.stderr).unwrap();
     assert!(diagnostics.contains("Check passed"));
     assert!(diagnostics.contains("zero substitutions"));
@@ -389,7 +406,7 @@ fn public_log_links_a_substitution_to_the_action_history() {
             found += 1;
         }
     }
-    assert!(found >= 120);
+    assert!(found >= 100);
     assert!(!records.contains("hole_cards"));
 }
 
@@ -425,10 +442,39 @@ fn mixed_external_tables_can_play_concurrently() {
     fs::write(folder.path().join("pokerbots_sdk.py"), SDK).unwrap();
     let bundle = format!("bundle:{}", folder.path().display());
     let output = cli(&[
-        "simulate", "--bot", &bundle, "--bot", &bundle, "--bot", &bundle, "--bot", &bundle,
-        "--bot", &bundle, "--bot", &bundle, "--bot", &bundle, "--bot", "call", "--bot", "raise",
-        "--bot", "fold", "--bot", "call", "--bot", "fold", "--jobs", "2", "--blocks", "1",
-        "--seed", "9",
+        "simulate",
+        "--bot",
+        &bundle,
+        "--bot",
+        &bundle,
+        "--bot",
+        &bundle,
+        "--bot",
+        &bundle,
+        "--bot",
+        &bundle,
+        "--bot",
+        &bundle,
+        "--bot",
+        &bundle,
+        "--bot",
+        "call",
+        "--bot",
+        "raise",
+        "--bot",
+        "fold",
+        "--bot",
+        "call",
+        "--bot",
+        "fold",
+        "--jobs",
+        "2",
+        "--blocks",
+        "1",
+        "--seed",
+        "9",
+        "--hands-per-block",
+        "100",
     ]);
     assert!(
         output.status.success(),
@@ -444,7 +490,7 @@ fn mixed_external_tables_can_play_concurrently() {
     assert_eq!(scores.lines().count(), 13);
     assert!(scores.lines().skip(1).all(|line| {
         let fields: Vec<_> = line.split('\t').collect();
-        fields[2] == "120" && fields[5] == "0"
+        fields[2] == "100" && fields[5] == "0"
     }));
 }
 

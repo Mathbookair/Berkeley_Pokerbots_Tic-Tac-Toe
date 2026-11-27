@@ -5,21 +5,21 @@ use serde::Deserialize;
 use std::collections::HashSet;
 use std::fmt;
 use std::fs::{self, File};
-use std::io::{self, Read};
+use std::io::{self, Read, Seek};
 use std::path::{Path, PathBuf};
 use tempfile::{NamedTempFile, TempDir};
 use tokio::process::Command;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
-const MAX_ZIP_BYTES: u64 = 25 * 1024 * 1024;
+pub(crate) const MAX_ZIP_BYTES: u64 = 25 * 1024 * 1024;
 const MAX_EXPANDED_BYTES: u64 = 100 * 1024 * 1024;
 const MAX_ENTRIES: usize = 4096;
 const MAX_MANIFEST_BYTES: u64 = 16 * 1024;
 const MAX_PATH_DEPTH: usize = 64;
 
 #[derive(Clone, Copy, Debug, Deserialize)]
-enum Runtime {
+pub(crate) enum Runtime {
     #[serde(rename = "python3")]
     Python,
     #[serde(rename = "native")]
@@ -65,11 +65,29 @@ impl Bundle {
             if metadata.len() > MAX_ZIP_BYTES {
                 return Err(invalid("ZIP exceeds the 25 MiB limit"));
             }
-            extract_zip(path, staged.path())?;
+            extract_zip(File::open(path)?, staged.path())?;
         } else {
             return Err(invalid("expected a folder or a regular ZIP file"));
         }
 
+        let label = path
+            .file_name()
+            .unwrap_or(path.as_os_str())
+            .to_string_lossy()
+            .into_owned();
+        Self::from_staged(staged, label)
+    }
+
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    pub(crate) fn from_submission(bytes: &[u8], scratch: &Path) -> Result<Self, BundleError> {
+        let staged = tempfile::Builder::new()
+            .prefix("bundle-")
+            .tempdir_in(scratch)?;
+        extract_zip(io::Cursor::new(bytes), staged.path())?;
+        Self::from_staged(staged, "submission".into())
+    }
+
+    fn from_staged(staged: TempDir, label: String) -> Result<Self, BundleError> {
         let manifest_path = staged.path().join("bot.toml");
         if !manifest_path.is_file() {
             return Err(invalid("missing root bot.toml"));
@@ -96,16 +114,39 @@ impl Bundle {
             validate_native(&entrypoint)?;
         }
 
-        let label = path
-            .file_name()
-            .unwrap_or(path.as_os_str())
-            .to_string_lossy()
-            .into_owned();
         Ok(Self {
             staged,
             manifest,
             label,
         })
+    }
+
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    pub(crate) fn sandbox_files(&self) -> io::Result<(&Path, Runtime, &str)> {
+        use std::os::unix::fs::PermissionsExt;
+
+        fn allow_reads(path: &Path) -> io::Result<()> {
+            fs::set_permissions(path, fs::Permissions::from_mode(0o755))?;
+            for entry in fs::read_dir(path)? {
+                let entry = entry?;
+                if entry.file_type()?.is_dir() {
+                    allow_reads(&entry.path())?;
+                } else {
+                    fs::set_permissions(entry.path(), fs::Permissions::from_mode(0o644))?;
+                }
+            }
+            Ok(())
+        }
+
+        let path = self.staged.path();
+        allow_reads(path)?;
+        if matches!(self.manifest.runtime, Runtime::Native) {
+            fs::set_permissions(
+                path.join(&self.manifest.entrypoint),
+                fs::Permissions::from_mode(0o755),
+            )?;
+        }
+        Ok((path, self.manifest.runtime, &self.manifest.entrypoint))
     }
 
     /// Write the staged contents as a submission ZIP without replacing an existing file.
@@ -278,8 +319,8 @@ fn append_zip_entries(
     Ok(())
 }
 
-fn extract_zip(source: &Path, target: &Path) -> Result<(), BundleError> {
-    let mut zip = ZipArchive::new(File::open(source)?)?;
+fn extract_zip(source: impl Read + Seek, target: &Path) -> Result<(), BundleError> {
+    let mut zip = ZipArchive::new(source)?;
     if zip.len() > MAX_ENTRIES {
         return Err(invalid("bundle exceeds the 4096-entry limit"));
     }

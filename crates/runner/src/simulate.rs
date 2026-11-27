@@ -4,8 +4,8 @@ use crate::{Bundle, Strategy};
 use bot_protocol::{History, PublicResult};
 use futures_util::{future::join_all, stream, StreamExt};
 use poker_core::{
-    Action, ActionError, Card, Decision, Deck, Hand, HandError, HandResult, CHIPS_PER_BB, SEATS,
-    STARTING_STACK,
+    Action, ActionError, Card, Decision, Deck, Hand, HandError, HandResult, Street, CHIPS_PER_BB,
+    SEATS, STARTING_STACK,
 };
 use rand::{rngs::StdRng, seq::SliceRandom, Rng, SeedableRng};
 use serde::Serialize;
@@ -14,7 +14,22 @@ use std::fmt::Display;
 use std::io::{self, Write};
 use std::num::NonZeroUsize;
 
-pub const HANDS_PER_BLOCK: usize = 120;
+pub const HANDS_PER_BLOCK: u32 = 1_000;
+pub const PRACTICE_HANDS: u32 = 100;
+pub const MAX_HANDS_PER_BLOCK: u32 = 2_000;
+
+const PRACTICE_OPPONENTS: [Strategy; SEATS - 1] = [
+    Strategy::Call,
+    Strategy::Raise,
+    Strategy::Fold,
+    Strategy::Call,
+    Strategy::Fold,
+];
+
+pub fn practice_roster(bundle: Bundle) -> [Bot; SEATS] {
+    let mut bots = std::iter::once(Bot::Bundle(bundle)).chain(PRACTICE_OPPONENTS.map(Bot::BuiltIn));
+    std::array::from_fn(|_| bots.next().expect("one submitted bot and five opponents"))
+}
 
 pub enum Bot {
     BuiltIn(Strategy),
@@ -59,6 +74,8 @@ impl<S> Score<S> {
 
 #[derive(Debug, thiserror::Error)]
 pub enum SimulationError {
+    #[error("hands per block must be between 1 and {MAX_HANDS_PER_BLOCK}")]
+    InvalidHandCount,
     #[error(transparent)]
     Schedule(#[from] ScheduleError),
     #[error(transparent)]
@@ -71,6 +88,8 @@ pub enum SimulationError {
         bot: String,
         source: Box<LaunchError>,
     },
+    #[error("table bot fault: {0}")]
+    Bot(#[from] Box<BotFault>),
     #[error("could not write hand log: {0}")]
     Log(#[from] serde_json::Error),
     #[error("could not write hand log: {0}")]
@@ -114,25 +133,71 @@ struct Substitution {
     entrant: usize,
 }
 
+#[derive(Debug, thiserror::Error)]
+#[error("{location}: {message}")]
+pub struct BotFault {
+    pub(crate) location: FaultLocation,
+    pub(crate) message: String,
+    pub(crate) reason: &'static str,
+}
+
+#[derive(Debug)]
+pub(crate) enum FaultLocation {
+    Handshake,
+    Decision {
+        hand: u32,
+        street: Street,
+        action: usize,
+    },
+    HandResult {
+        hand: u32,
+    },
+}
+
+impl Display for FaultLocation {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Handshake => f.write_str("handshake"),
+            Self::Decision {
+                hand,
+                street,
+                action,
+            } => write!(f, "hand {hand}, {street:?}, action {action}"),
+            Self::HandResult { hand } => write!(f, "after hand {hand}"),
+        }
+    }
+}
+
 #[derive(Default)]
 struct SeatStats {
     net_chips: i64,
     substitutions: u64,
-    first_fault: Option<String>,
+    first_fault: Option<BotFault>,
 }
 
 impl SeatStats {
-    fn record_fault(&mut self, location: impl Display, fault: Fault) {
-        self.first_fault.get_or_insert_with(|| {
-            let message: String = fault.to_string().chars().take(512).collect();
-            format!("{location}: {message}")
+    fn record_fault(&mut self, location: FaultLocation, fault: Fault) {
+        self.first_fault.get_or_insert_with(|| BotFault {
+            location,
+            message: fault.to_string().chars().take(512).collect(),
+            reason: fault.code(),
         });
+    }
+
+    fn reject_fault(&mut self, fail_fast: bool) -> Result<(), SimulationError> {
+        if fail_fast {
+            if let Some(fault) = self.first_fault.take() {
+                return Err(Box::new(fault).into());
+            }
+        }
+        Ok(())
     }
 }
 
 struct TableResult {
     roster: [usize; SEATS],
     seats: [SeatStats; SEATS],
+    faults: [Option<String>; SEATS],
     hands: Vec<HandLog>,
 }
 
@@ -171,11 +236,11 @@ impl Player {
                         process.disable();
                     }
                     score.record_fault(
-                        format_args!(
-                            "hand {hand}, {:?}, action {}",
-                            decision.street,
-                            decision.history.len() + 1
-                        ),
+                        FaultLocation::Decision {
+                            hand,
+                            street: decision.street,
+                            action: decision.history.len() + 1,
+                        },
                         fault,
                     );
                 }
@@ -193,7 +258,7 @@ impl Player {
         if let Self::External(process) = self {
             if process.active() {
                 if let Err(fault) = process.hand_result(hand, seat, result).await {
-                    score.record_fault(format_args!("after hand {hand}"), fault);
+                    score.record_fault(FaultLocation::HandResult { hand }, fault);
                     process.disable();
                 }
             }
@@ -216,8 +281,23 @@ pub async fn simulate_tables(
     blocks: u32,
     seed: u64,
     jobs: NonZeroUsize,
+    log: Option<&mut dyn Write>,
+) -> Result<Vec<Score<String>>, SimulationError> {
+    simulate_with_block_length(bots, blocks, seed, jobs, HANDS_PER_BLOCK, log).await
+}
+
+/// Simulate with a custom table block length for local practice and testing.
+pub async fn simulate_with_block_length(
+    bots: &[Bot],
+    blocks: u32,
+    seed: u64,
+    jobs: NonZeroUsize,
+    hands_per_block: u32,
     mut log: Option<&mut dyn Write>,
 ) -> Result<Vec<Score<String>>, SimulationError> {
+    if !(1..=MAX_HANDS_PER_BLOCK).contains(&hands_per_block) {
+        return Err(SimulationError::InvalidHandCount);
+    }
     let mut master = StdRng::seed_from_u64(seed);
     let schedule = Schedule::new(bots.len(), blocks, master.random())?;
     let mut deals = StdRng::seed_from_u64(master.random());
@@ -243,7 +323,7 @@ pub async fn simulate_tables(
             .into_iter()
             .enumerate()
             .map(|(table_index, roster)| {
-                let decks = (0..HANDS_PER_BLOCK)
+                let decks = (0..hands_per_block)
                     .map(|_| shuffled_deck(&mut deals))
                     .collect();
                 let location = (block_index + 1, table_index + 1);
@@ -254,15 +334,16 @@ pub async fn simulate_tables(
             let TableResult {
                 roster,
                 seats,
+                faults,
                 hands,
             } = result?;
-            for (entrant, seat) in roster.into_iter().zip(seats) {
+            for ((entrant, seat), fault) in roster.into_iter().zip(seats).zip(faults) {
                 let score = &mut scores[entrant];
-                score.hands += HANDS_PER_BLOCK as u64;
+                score.hands += u64::from(hands_per_block);
                 score.net_chips += seat.net_chips;
                 score.substitutions += seat.substitutions;
                 if score.first_fault.is_none() {
-                    score.first_fault = seat.first_fault;
+                    score.first_fault = fault;
                 }
             }
             if let Some(output) = log.as_mut() {
@@ -287,7 +368,6 @@ async fn play_table(
     record_hands: bool,
 ) -> Result<TableResult, SimulationError> {
     let (block, table) = location;
-    let mut seats: [SeatStats; SEATS] = std::array::from_fn(|_| SeatStats::default());
     let mut players = Vec::with_capacity(SEATS);
     for entrant in roster {
         let player = match &bots[entrant] {
@@ -303,6 +383,75 @@ async fn play_table(
         };
         players.push(player);
     }
+    let result = run_table(&mut players, roster, decks, location, record_hands, false).await;
+    join_all(players.iter_mut().map(Player::shutdown)).await;
+    let (seats, hands) = result?;
+    let faults = std::array::from_fn(|seat| {
+        let fault = seats[seat].first_fault.as_ref()?;
+        let mut message = format!("block {block}, table {table}, {fault}");
+        if let Player::External(process) = &players[seat] {
+            let tail = process.stderr_tail();
+            if !tail.is_empty() {
+                message.push_str("\nstderr: ");
+                message.push_str(&tail);
+            }
+        }
+        Some(message)
+    });
+    Ok(TableResult {
+        roster,
+        seats,
+        faults,
+        hands,
+    })
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+pub(crate) async fn validation_trial(
+    process: Process,
+    seed: u64,
+) -> (Process, Result<(), SimulationError>) {
+    let mut master = StdRng::seed_from_u64(seed);
+    let roster = Schedule::new(SEATS, 1, master.random())
+        .expect("six players form one full block")
+        .next()
+        .expect("one block requested")
+        .tables[0];
+    let mut deals = StdRng::seed_from_u64(master.random());
+    let decks = (0..PRACTICE_HANDS)
+        .map(|_| shuffled_deck(&mut deals))
+        .collect();
+    let mut submitted = Some(process);
+    let mut players = roster.map(|entrant| {
+        if entrant == 0 {
+            Player::External(Box::new(
+                submitted.take().expect("unique submitted entrant"),
+            ))
+        } else {
+            Player::BuiltIn(PRACTICE_OPPONENTS[entrant - 1])
+        }
+    });
+    let result = run_table(&mut players, roster, decks, (1, 1), false, true).await;
+    let process = players
+        .into_iter()
+        .find_map(|player| match player {
+            Player::External(process) => Some(process),
+            Player::BuiltIn(_) => None,
+        })
+        .expect("the submitted entrant is external");
+    (*process, result.map(|_| ()))
+}
+
+async fn run_table(
+    players: &mut [Player],
+    roster: [usize; SEATS],
+    decks: Vec<Deck>,
+    location: (usize, usize),
+    record_hands: bool,
+    fail_fast: bool,
+) -> Result<([SeatStats; SEATS], Vec<HandLog>), SimulationError> {
+    let (block, table) = location;
+    let mut seats: [SeatStats; SEATS] = std::array::from_fn(|_| SeatStats::default());
     let readiness = join_all(
         players
             .iter_mut()
@@ -312,13 +461,14 @@ async fn play_table(
     .await;
     for (seat, result) in seats.iter_mut().zip(readiness) {
         if let Err(fault) = result {
-            seat.record_fault("handshake", fault);
+            seat.record_fault(FaultLocation::Handshake, fault);
+            seat.reject_fault(fail_fast)?;
         }
     }
 
     let mut records = Vec::new();
     for (index, deck) in decks.into_iter().enumerate() {
-        let button = index % SEATS;
+        let button = ((block - 1) % SEATS + (table - 1) % SEATS + index) % SEATS;
         let hand_number = (index + 1) as u32;
         let mut hand = Hand::start(deck, button)?;
         let mut substitutions = Vec::new();
@@ -327,6 +477,7 @@ async fn play_table(
             let score = &mut seats[seat];
             let prior_substitutions = score.substitutions;
             let action = players[seat].act(hand_number, &decision, score).await;
+            score.reject_fault(fail_fast)?;
             if record_hands && score.substitutions != prior_substitutions {
                 substitutions.push(Substitution {
                     action_number: decision.history.len() + 1,
@@ -341,6 +492,7 @@ async fn play_table(
         for (seat, score) in seats.iter_mut().enumerate() {
             score.net_chips += i64::from(result.stacks[seat]) - i64::from(STARTING_STACK);
             players[seat].notify(hand_number, seat, result, score).await;
+            score.reject_fault(fail_fast)?;
         }
         if record_hands {
             records.push(HandLog {
@@ -356,22 +508,7 @@ async fn play_table(
             });
         }
     }
-    join_all(players.iter_mut().map(Player::shutdown)).await;
-    for (seat, player) in seats.iter_mut().zip(&players) {
-        if let (Some(fault), Player::External(process)) = (&mut seat.first_fault, player) {
-            *fault = format!("block {block}, table {table}, {fault}");
-            let tail = process.stderr_tail();
-            if !tail.is_empty() {
-                fault.push_str("\nstderr: ");
-                fault.push_str(&tail);
-            }
-        }
-    }
-    Ok(TableResult {
-        roster,
-        seats,
-        hands: records,
-    })
+    Ok((seats, records))
 }
 
 fn shuffled_deck(rng: &mut StdRng) -> Deck {

@@ -417,3 +417,32 @@ fn package_builds_a_checkable_zip_and_refuses_to_overwrite_it() {
     assert!(!cli(&args).status.success());
     assert_eq!(fs::read(&archive).unwrap(), bytes);
 }
+
+#[test]
+fn mixed_external_tables_can_play_concurrently() {
+    let folder = fixture(STARTER);
+    fs::write(folder.path().join("pokerbots_sdk.py"), SDK).unwrap();
+    let bundle = format!("bundle:{}", folder.path().display());
+    let output = cli(&[
+        "simulate", "--bot", &bundle, "--bot", &bundle, "--bot", &bundle, "--bot", &bundle,
+        "--bot", &bundle, "--bot", &bundle, "--bot", &bundle, "--bot", "call", "--bot", "raise",
+        "--bot", "fold", "--bot", "call", "--bot", "fold", "--jobs", "2", "--blocks", "1",
+        "--seed", "9",
+    ]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        output.stderr.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let scores = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(scores.lines().count(), 13);
+    assert!(scores.lines().skip(1).all(|line| {
+        let fields: Vec<_> = line.split('\t').collect();
+        fields[2] == "120" && fields[5] == "0"
+    }));
+}

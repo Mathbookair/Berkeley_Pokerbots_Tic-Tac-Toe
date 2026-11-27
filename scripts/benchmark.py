@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Measure local table throughput. Workers run independent six-bot tables."""
+"""Measure local table throughput using the seeded tournament simulator."""
 
 import argparse
 import concurrent.futures
+from itertools import cycle, islice
 import json
+from math import gcd
 import os
 from pathlib import Path
 import subprocess
@@ -11,6 +13,7 @@ import sys
 import time
 
 HANDS_PER_BLOCK = 120
+SEATS_PER_TABLE = 6
 TARGET = 2_000_000
 
 
@@ -21,7 +24,7 @@ def positive_int(text):
     return value
 
 
-def benchmark(runner, bots, blocks, seed):
+def benchmark(runner, bots, blocks, seed, jobs):
     command = [
         str(runner),
         "simulate",
@@ -30,6 +33,8 @@ def benchmark(runner, bots, blocks, seed):
         "--seed",
         str(seed),
     ]
+    if jobs > 1:
+        command.extend(("--jobs", str(jobs)))
     for bot in bots:
         command.extend(("--bot", bot))
     result = subprocess.run(command, capture_output=True, text=True, check=False)
@@ -38,13 +43,14 @@ def benchmark(runner, bots, blocks, seed):
             result.stderr.strip() or f"runner exited {result.returncode}"
         )
     rows = [line.split("\t") for line in result.stdout.splitlines()[1:]]
-    hands = blocks * HANDS_PER_BLOCK
+    hands = blocks * HANDS_PER_BLOCK * (len(bots) // SEATS_PER_TABLE)
+    expected_per_entrant = hands * SEATS_PER_TABLE // len(bots)
     if (
-        len(rows) != 6
-        or any(len(row) < 5 or int(row[2]) != hands for row in rows)
+        len(rows) != len(bots)
+        or any(len(row) < 5 or int(row[2]) != expected_per_entrant for row in rows)
         or sum(int(row[3]) for row in rows) != 0
     ):
-        raise RuntimeError("invalid six-seat scores or failed chip conservation")
+        raise RuntimeError("invalid scores or failed chip conservation")
     return hands, sum(int(row[5]) for row in rows if len(row) > 5)
 
 
@@ -69,9 +75,18 @@ def main():
         "--hands",
         type=positive_int,
         default=12_000,
-        help="total table hands, rounded up to 120",
+        help="total table hands, rounded up to a complete bye cycle",
     )
-    parser.add_argument("--workers", type=positive_int, default=1)
+    parser.add_argument("--entrants", type=positive_int, default=6)
+    parser.add_argument(
+        "--jobs", type=positive_int, default=1, help="parallel tables per simulator"
+    )
+    parser.add_argument(
+        "--workers",
+        type=positive_int,
+        default=1,
+        help="independent simulator processes",
+    )
     parser.add_argument(
         "--batch-blocks",
         type=positive_int,
@@ -85,18 +100,27 @@ def main():
 
     python = f"bundle:{args.python_bundle.resolve()}"
     native = f"bundle:{args.native_bundle.resolve()}"
-    bots = {
+    profile = {
         "builtin": ["call"] * 6,
         "mixed": [python, python, native, "call", "raise", "fold"],
         "mostly-python": [python] * 5 + [native],
         "python": [python] * 6,
         "native": [native] * 6,
     }[args.profile]
-    blocks = (args.hands + HANDS_PER_BLOCK - 1) // HANDS_PER_BLOCK
-    if args.workers > blocks:
-        parser.error("--workers cannot exceed the number of 120-hand blocks")
-    # Keep workers occupied on small runs without creating short tail jobs on large runs.
-    batch_limit = min(args.batch_blocks, (blocks + args.workers - 1) // args.workers)
+    if args.entrants < SEATS_PER_TABLE:
+        parser.error("--entrants must be at least six")
+    bots = list(islice(cycle(profile), args.entrants))
+    table_count, byes = divmod(args.entrants, SEATS_PER_TABLE)
+    cycle_blocks = args.entrants // gcd(args.entrants, byes)
+    hands_per_cycle = HANDS_PER_BLOCK * table_count * cycle_blocks
+    cycles = (args.hands + hands_per_cycle - 1) // hands_per_cycle
+    if args.workers > cycles:
+        parser.error("--workers cannot exceed the number of complete bye cycles")
+    blocks = cycles * cycle_blocks
+    # Each independent invocation must finish a bye cycle.
+    batches_per_worker = (cycles + args.workers - 1) // args.workers
+    batch_limit = min(max(1, args.batch_blocks // cycle_blocks), batches_per_worker)
+    batch_limit *= cycle_blocks
     hands = substitutions = 0
     started = time.monotonic()
     try:
@@ -108,6 +132,7 @@ def main():
                     bots,
                     batch,
                     (args.seed + index) % 2**64,
+                    args.jobs,
                 )
                 for index, batch in enumerate(batches(blocks, batch_limit))
             }
@@ -132,6 +157,8 @@ def main():
             {
                 "profile": args.profile,
                 "workers": args.workers,
+                "entrants_per_worker": args.entrants,
+                "jobs_per_worker": min(args.jobs, table_count),
                 "logical_cpus_visible": os.cpu_count(),
                 "table_hands": hands,
                 "seconds": round(seconds, 3),

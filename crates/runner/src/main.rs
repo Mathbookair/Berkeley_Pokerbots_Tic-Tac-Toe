@@ -1,7 +1,8 @@
 use clap::{Parser, Subcommand, ValueEnum};
-use runner::{check_bot, simulate_bots, Bot, Bundle, Score, Strategy};
+use runner::{check_bot, simulate_tables, Bot, Bundle, Score, Strategy};
 use std::fs::File;
 use std::io::{BufWriter, Write};
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -46,6 +47,9 @@ enum Command {
         /// Seed used for repeatable seating and deals.
         #[arg(long)]
         seed: u64,
+        /// Maximum number of independent tables to run at once.
+        #[arg(long, default_value_t = NonZeroUsize::MIN)]
+        jobs: NonZeroUsize,
         /// Write public actions, substituted decisions, and payouts as JSON Lines.
         #[arg(long)]
         hand_log: Option<PathBuf>,
@@ -102,7 +106,7 @@ async fn run(command: Command) -> Result<(), String> {
                 Bot::BuiltIn(Strategy::Call),
                 Bot::BuiltIn(Strategy::Fold),
             ];
-            let scores = play(&bots, blocks, seed, hand_log).await?;
+            let scores = play(&bots, blocks, seed, NonZeroUsize::MIN, hand_log).await?;
             print_scores(&scores, true);
             let bot = scores
                 .iter()
@@ -128,6 +132,7 @@ async fn run(command: Command) -> Result<(), String> {
             bot,
             blocks,
             seed,
+            jobs,
             hand_log,
         } => {
             let bots: Vec<_> = bot
@@ -141,7 +146,7 @@ async fn run(command: Command) -> Result<(), String> {
                 })
                 .collect::<Result<_, _>>()?;
             let has_external = bots.iter().any(|bot| matches!(bot, Bot::Bundle(_)));
-            let scores = play(&bots, blocks, seed, hand_log).await?;
+            let scores = play(&bots, blocks, seed, jobs, hand_log).await?;
             print_scores(&scores, has_external);
         }
     }
@@ -168,6 +173,7 @@ async fn play(
     bots: &[Bot],
     blocks: u32,
     seed: u64,
+    jobs: NonZeroUsize,
     hand_log: Option<PathBuf>,
 ) -> Result<Vec<Score<String>>, String> {
     let mut log = hand_log
@@ -177,10 +183,11 @@ async fn play(
                 .map_err(|error| format!("opening hand log {}: {error}", path.display()))
         })
         .transpose()?;
-    let scores = simulate_bots(
+    let scores = simulate_tables(
         bots,
         blocks,
         seed,
+        jobs,
         log.as_mut().map(|log| log as &mut dyn Write),
     )
     .await

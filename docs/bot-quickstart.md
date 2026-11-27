@@ -11,7 +11,7 @@ cargo build --locked -p runner
 target/debug/pokerbots practice starters/python
 ```
 
-The command checks the bot and plays 120 hands against five built-in opponents. The scoreboard shows BB/100 and substituted decisions. For a longer match, pass `--blocks 5`. Use `--seed 123` to try a different deal.
+The command checks the bot and plays 120 hands against five built-in opponents. The scoreboard shows BB/100 and substituted decisions. For a longer match, pass `--blocks 5`. Use `--seed 123` to try a different deal. For a larger roster, `simulate --jobs 4` can play up to four independent tables at once.
 
 The GitHub CI artifact named `pokerbots-local-starters` includes an Ubuntu-built Linux x86-64 runner and both tested ZIPs for repository collaborators.
 

@@ -5,7 +5,7 @@
 - Updated the locked ZIP parser, Tokio, Bytes, and Rustix after the original Cargo.lock produced seven RustSec advisories and two unsoundness warnings. The updated lockfile passed the same scan with zero advisories and warnings. CI checks the lockfile for advisories and fails on unsound or yanked dependencies.
 - ZIP validation now checks local and central headers for consistency, rejects overlap and duplicate names, and retains the archive size, expanded size, and path checks.
 - The five-card evaluator uses a fixed-size rank buffer. The exhaustive test covers all 2,598,960 distinct five-card hands and checks the category distribution and 7,462 rank classes. A randomized hand test also exercises legality, termination, and chip conservation.
-- Table bots now complete readiness and shutdown concurrently. A clean shutdown can finish when the bot closes stdout. The runner still signals its process group before reaping it on Unix.
+- Table bots complete readiness and shutdown concurrently. The local simulator can run independent tables concurrently with `--jobs` and preserves the seeded deal order and log order. A clean shutdown can finish when the bot closes stdout. The runner still signals its process group before reaping it on Unix.
 - `pokerbots practice` checks a bot and plays it against five opponents. `package` creates a ZIP without replacing an existing file. Public hand logs identify the exact action replaced when a bot fails to respond. CI checks Rust, Python, and C++ formatting and runs the participant workflow on both starter languages.
 
 ## Matched local measurements
@@ -20,34 +20,42 @@ Release builds were run on Linux x86-64 with an AMD EPYC 9V74 and a two-CPU cgro
 | Six native starter bots | 261 | 715 |
 | Five Python and one native starter | — | 773 |
 
-## Planning for an i9-12900K with 32 GB RAM
+## Planning for the i9-12900K and WSL2
 
-This program uses the CPU to run the engine and the bots. The RTX 5070 Ti does not participate in these measurements.
+The target is an i9-12900K with 32 GB of RAM, running Linux inside WSL2. The engine and starter bots use the CPU. The RTX 5070 Ti does not participate in these measurements.
 
-A table hand includes everyone at one table. At least two million table hands must be completed across the event. The target for a 48-hour finish is **11.6 table hands/s** before operational headroom. Use **18 table hands/s** as the rehearsal target.
+A table hand includes everyone at one table. Completing full blocks and bye cycles means the event may play slightly more than two million table hands.
 
-To show how bot compute affects the schedule, the table below models five Python check/call bots taking 15 Python decisions per table hand. It adds the measured 1.29 ms starter overhead per hand and divides the work evenly across four or eight concurrent tables. These are compute scenarios for planning. Measure sustained throughput on the target machine with the deployed runtime, turn deadlines, and real bots.
+| Entrants | Tables per block | Complete bye cycle | Table hands for the final | Hands per entrant |
+|---|---:|---:|---:|---:|
+| 30 | 5 | 1 block | 2,000,400 | 400,080 |
+| 50 | 8 | 25 blocks | 2,016,000 | 241,920 |
 
-| Average extra time per Python decision | Four tables | Eight tables |
-|---|---:|---:|
-| 1 ms | 2.3 h | 1.1 h |
-| 5 ms | 10.6 h | 5.3 h |
-| 10 ms | 21.0 h | 10.5 h |
-| 25 ms | 52.3 h | 26.1 h |
+The 50-team case rotates two byes in every block. The 48-hour finish requires about **11.7 table hands/s** for either field. Use **18 table hands/s** as the rehearsal target to leave operating headroom.
+
+To show how bot compute affects the schedule, the table below models five Python check/call bots taking 15 Python decisions per table hand. It adds the measured 1.29 ms starter overhead per hand and divides the work evenly across four, five, or eight concurrent tables. These are compute scenarios for planning. Measure sustained throughput on the target machine with the deployed runtime, turn deadlines, and real bots.
+
+| Average extra time per Python decision | Four tables | Five tables | Eight tables |
+|---|---:|---:|---:|
+| 1 ms | 2.3 h | 1.8 h | 1.1 h |
+| 5 ms | 10.6 h | 8.5 h | 5.3 h |
+| 10 ms | 21.0 h | 16.8 h | 10.5 h |
+| 25 ms | 52.3 h | 41.8 h | 26.1 h |
 
 Aggressive bots can add decisions per hand. CPU and memory contention, sandbox startup, and logging also affect the wall time. This estimate assumes one native bot per table with starter-like decision time. In the preliminary mostly-Python profile on the audit machine, two local workers did not give a twofold speedup.
 
 ## Rehearse on the competition host
 
-1. Use Linux x86-64, stable Rust, Python 3, and a C++17 toolchain if building the native starter. The benchmark runs only known local bots. The hosted service and isolation still need deployment and a separate rehearsal.
-2. Start the rehearsal at four concurrent tables. The planned 512 MiB cap is 12 GiB of bot memory across four tables and 24 GiB across eight. Check CPU saturation, peak memory, I/O, timeouts, and substitutions before increasing concurrency.
-3. Run a representative field through the actual worker and storage setup. Budget for a backup and enough disk for the chosen hand log policy. Use completed table hands divided by elapsed wall time to size the event.
-4. In GitHub, make the `test` and `dependency-audit` checks required on `main` if you want failed checks to block merges.
+1. Use an Ubuntu WSL2 distribution and clone the repo inside its Linux filesystem, such as `~/pokerbots`. Check the allocated CPUs, RAM, and disk with `nproc`, `free -h`, and `df -h .`. Install stable Rust, Python 3, curl, and a C++17 toolchain.
+2. Rehearse four concurrent tables for both field sizes. Try five for 30 teams and six for 50 teams once CPU and memory look stable. The planned 512 MiB limit is 12 GiB across four fully populated tables and 24 GiB across eight, before WSL, worker, and storage overhead. Keep enough RAM for Windows during the rehearsal.
+3. Run representative bots under the actual hosted isolation before opening uploads. The current program runs trusted local bots, and the deployment still needs an isolated Linux worker and a test of its runtime, network, and resource limits.
+4. In GitHub, require the `test` and `dependency-audit` checks on `main` if failed checks should block merges.
 
 ```bash
 cargo build --release --locked -p runner
 sh starters/cpp/build.sh
-python3 scripts/benchmark.py --profile mostly-python --hands 120000 --workers 4
+python3 scripts/benchmark.py --profile mostly-python --hands 120000 --entrants 30 --jobs 4
+python3 scripts/benchmark.py --profile mostly-python --hands 120000 --entrants 50 --jobs 4
 ```
 
-The benchmark script uses independent six-seat local matches to measure aggregate throughput. It does not produce official scores or exercise the future hosted scheduler. It validates complete hands and chip conservation per run and reports any substituted decisions.
+The benchmark validates equal hand exposure for entrants and chip conservation. It reports timing and substituted decisions. Use a result with zero substitutions to estimate that workload, then confirm throughput with the event's real bots and log settings. Independent simulator processes can be timed with `--workers` when comparing against an earlier runner build.

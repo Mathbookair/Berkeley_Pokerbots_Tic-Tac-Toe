@@ -1,24 +1,61 @@
+use crate::process::{Fault, LaunchError, Process};
 use crate::schedule::{Schedule, ScheduleError};
-use crate::Strategy;
+use crate::{Bundle, Strategy};
+use bot_protocol::{History, PublicResult};
 use poker_core::{
-    ActionError, Card, Chips, Deck, Hand, HandError, CHIPS_PER_BB, SEATS, STARTING_STACK,
+    Action, ActionError, Card, Decision, Deck, Hand, HandError, HandResult, CHIPS_PER_BB, SEATS,
+    STARTING_STACK,
 };
 use rand::{rngs::StdRng, seq::SliceRandom, Rng, SeedableRng};
+use serde::Serialize;
 use std::cmp::Reverse;
+use std::io::{self, Write};
 
 pub const HANDS_PER_BLOCK: usize = 120;
 
-#[derive(Debug, PartialEq, Eq)]
-pub struct Score {
-    pub entrant: usize,
-    pub strategy: Strategy,
-    pub hands: u64,
-    pub net_chips: i64,
+pub enum Bot {
+    BuiltIn(Strategy),
+    Bundle(Bundle),
 }
 
-impl Score {
+impl Bot {
+    fn label(&self) -> String {
+        match self {
+            Self::BuiltIn(strategy) => strategy.name().into(),
+            Self::Bundle(bundle) => bundle.to_string(),
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Score<S = Strategy> {
+    pub entrant: usize,
+    pub strategy: S,
+    pub hands: u64,
+    pub net_chips: i64,
+    pub substitutions: u64,
+    pub first_fault: Option<String>,
+}
+
+impl<S> Score<S> {
     pub fn bb_per_100(&self) -> f64 {
         100.0 * self.net_chips as f64 / (f64::from(CHIPS_PER_BB) * self.hands as f64)
+    }
+
+    fn with_strategy<T>(self, strategy: T) -> Score<T> {
+        Score {
+            entrant: self.entrant,
+            strategy,
+            hands: self.hands,
+            net_chips: self.net_chips,
+            substitutions: self.substitutions,
+            first_fault: self.first_fault,
+        }
+    }
+
+    fn record_fault(&mut self, fault: Fault) {
+        self.first_fault
+            .get_or_insert_with(|| fault.to_string().chars().take(512).collect());
     }
 }
 
@@ -28,8 +65,18 @@ pub enum SimulationError {
     Schedule(#[from] ScheduleError),
     #[error(transparent)]
     Hand(#[from] HandError),
-    #[error("built-in strategy failure: {0}")]
+    #[error("simulation produced an invalid action: {0}")]
     Strategy(#[from] ActionError),
+    #[error("entrant {entrant} ({bot}) could not be launched: {source}")]
+    Launch {
+        entrant: usize,
+        bot: String,
+        source: Box<LaunchError>,
+    },
+    #[error("could not write hand log: {0}")]
+    Log(#[from] serde_json::Error),
+    #[error("could not write hand log: {0}")]
+    LogIo(io::Error),
 }
 
 pub fn simulate(
@@ -37,35 +84,179 @@ pub fn simulate(
     blocks: u32,
     seed: u64,
 ) -> Result<Vec<Score>, SimulationError> {
-    let mut master = StdRng::seed_from_u64(seed);
-    let schedule = Schedule::new(strategies.len(), blocks, master.random())?;
-    let mut deals = StdRng::seed_from_u64(master.random());
-    let mut scores: Vec<_> = strategies
-        .iter()
-        .enumerate()
-        .map(|(entrant, &strategy)| Score {
-            entrant,
-            strategy,
-            hands: 0,
-            net_chips: 0,
+    let bots: Vec<_> = strategies.iter().copied().map(Bot::BuiltIn).collect();
+    let scores = futures_executor::block_on(simulate_bots(&bots, blocks, seed, None));
+    Ok(scores?
+        .into_iter()
+        .map(|score| {
+            let strategy = strategies[score.entrant];
+            score.with_strategy(strategy)
         })
-        .collect();
+        .collect())
+}
 
-    for block in schedule {
-        for table in block.tables {
-            for hand in 0..HANDS_PER_BLOCK {
-                let stacks = play_hand(
-                    deal_hand(&mut deals, hand % SEATS)?,
-                    table.map(|id| strategies[id]),
-                )?;
-                for (entrant, stack) in table.into_iter().zip(stacks) {
-                    scores[entrant].hands += 1;
-                    scores[entrant].net_chips += i64::from(stack) - i64::from(STARTING_STACK);
+#[derive(Serialize)]
+struct HandLog<'a> {
+    block: usize,
+    table: usize,
+    hand: u32,
+    button: usize,
+    entrants: [usize; SEATS],
+    history: Vec<History>,
+    stacks: &'a [u32; SEATS],
+    public: PublicResult,
+}
+
+enum Player {
+    BuiltIn(Strategy),
+    External(Box<Process>),
+}
+
+impl Player {
+    async fn act(
+        &mut self,
+        hand: u32,
+        decision: &Decision<'_>,
+        score: &mut Score<String>,
+    ) -> Action {
+        let process = match self {
+            Self::BuiltIn(strategy) => return strategy.act(decision),
+            Self::External(process) => process,
+        };
+        if process.active() {
+            match process.action(hand, decision).await {
+                Ok(action) => return action,
+                Err(fault) => {
+                    if fault.ends_session() {
+                        process.disable();
+                    }
+                    score.record_fault(fault);
+                }
+            }
+        }
+        score.substitutions += 1;
+        if decision.legal.can_check {
+            Action::Check
+        } else {
+            Action::Fold
+        }
+    }
+
+    async fn notify(
+        &mut self,
+        hand: u32,
+        seat: usize,
+        result: &HandResult,
+        score: &mut Score<String>,
+    ) {
+        if let Self::External(process) = self {
+            if process.active() {
+                if let Err(fault) = process.hand_result(hand, seat, result).await {
+                    score.record_fault(fault);
+                    process.disable();
                 }
             }
         }
     }
-    // Every entrant plays the same number of hands, so exact chip totals give the score order.
+}
+
+pub async fn simulate_bots(
+    bots: &[Bot],
+    blocks: u32,
+    seed: u64,
+    mut log: Option<&mut dyn Write>,
+) -> Result<Vec<Score<String>>, SimulationError> {
+    let mut master = StdRng::seed_from_u64(seed);
+    let schedule = Schedule::new(bots.len(), blocks, master.random())?;
+    let mut deals = StdRng::seed_from_u64(master.random());
+    let mut scores: Vec<_> = bots
+        .iter()
+        .enumerate()
+        .map(|(entrant, bot)| Score {
+            entrant,
+            strategy: bot.label(),
+            hands: 0,
+            net_chips: 0,
+            substitutions: 0,
+            first_fault: None,
+        })
+        .collect();
+
+    for (block_index, block) in schedule.enumerate() {
+        for (table_index, table) in block.tables.into_iter().enumerate() {
+            let already_faulted = table.map(|entrant| scores[entrant].first_fault.is_some());
+            let mut players = Vec::with_capacity(SEATS);
+            for (seat, entrant) in table.into_iter().enumerate() {
+                let player = match &bots[entrant] {
+                    Bot::BuiltIn(strategy) => Player::BuiltIn(*strategy),
+                    Bot::Bundle(bundle) => {
+                        let mut process =
+                            Process::start(bundle).map_err(|source| SimulationError::Launch {
+                                entrant: entrant + 1,
+                                bot: bundle.to_string(),
+                                source: Box::new(source),
+                            })?;
+                        if let Err(fault) = process.ready(entrant + 1, seat).await {
+                            scores[entrant].record_fault(fault);
+                            process.disable();
+                        }
+                        Player::External(Box::new(process))
+                    }
+                };
+                players.push(player);
+            }
+            for index in 0..HANDS_PER_BLOCK {
+                let button = index % SEATS;
+                let hand_number = (index + 1) as u32;
+                let mut hand = deal_hand(&mut deals, button)?;
+                while let Some(decision) = hand.decision() {
+                    let seat = decision.seat;
+                    let action = players[seat]
+                        .act(hand_number, &decision, &mut scores[table[seat]])
+                        .await;
+                    hand.apply(seat, action)?;
+                }
+
+                let result = hand.result().expect("a hand without an actor is complete");
+                for (seat, entrant) in table.into_iter().enumerate() {
+                    let score = &mut scores[entrant];
+                    score.hands += 1;
+                    score.net_chips += i64::from(result.stacks[seat]) - i64::from(STARTING_STACK);
+                    players[seat].notify(hand_number, seat, result, score).await;
+                }
+                if let Some(output) = log.as_mut() {
+                    let record = HandLog {
+                        block: block_index + 1,
+                        table: table_index + 1,
+                        hand: hand_number,
+                        button,
+                        entrants: table.map(|id| id + 1),
+                        history: hand.history().iter().copied().map(History::from).collect(),
+                        stacks: &result.stacks,
+                        public: result.into(),
+                    };
+                    serde_json::to_writer(&mut **output, &record)?;
+                    output.write_all(b"\n").map_err(SimulationError::LogIo)?;
+                }
+            }
+            for (seat, entrant) in table.into_iter().enumerate() {
+                if let Player::External(process) = &mut players[seat] {
+                    process.shutdown().await;
+                    if let Some(fault) = scores[entrant]
+                        .first_fault
+                        .as_mut()
+                        .filter(|_| !already_faulted[seat])
+                    {
+                        let tail = process.stderr_tail();
+                        if !tail.is_empty() {
+                            fault.push_str("\nstderr: ");
+                            fault.push_str(&tail);
+                        }
+                    }
+                }
+            }
+        }
+    }
     scores.sort_by_key(|score| (Reverse(score.net_chips), score.entrant));
     Ok(scores)
 }
@@ -77,18 +268,6 @@ fn deal_hand(rng: &mut StdRng, button: usize) -> Result<Hand, HandError> {
     Hand::start(deck, button)
 }
 
-fn play_hand(mut hand: Hand, table: [Strategy; SEATS]) -> Result<[Chips; SEATS], ActionError> {
-    while let Some(decision) = hand.decision() {
-        let seat = decision.seat;
-        let action = table[seat].act(&decision);
-        hand.apply(seat, action)?;
-    }
-    Ok(hand
-        .result()
-        .expect("a hand without an actor is complete")
-        .stacks)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -97,7 +276,12 @@ mod tests {
     #[test]
     fn next_hand_resets_winners_and_busted_players() {
         let mut rng = StdRng::seed_from_u64(12);
-        let stacks = play_hand(deal_hand(&mut rng, 0).unwrap(), [Strategy::Raise; SEATS]).unwrap();
+        let mut hand = deal_hand(&mut rng, 0).unwrap();
+        while let Some(decision) = hand.decision() {
+            hand.apply(decision.seat, Strategy::Raise.act(&decision))
+                .unwrap();
+        }
+        let stacks = hand.result().unwrap().stacks;
         assert!(stacks.contains(&0));
         assert!(stacks.iter().any(|&stack| stack > STARTING_STACK));
 

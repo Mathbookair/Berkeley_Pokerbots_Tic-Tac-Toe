@@ -16,6 +16,17 @@ cargo run --locked -p runner --bin pokerbots -- simulate \
 
 The simulator plays 120 hands per table per block. It reshuffles the active entrants after each block. This example plays 480 table hands and gives every entrant 240 hands. With seven entrants, use a multiple of seven blocks so that all entrants get the same number of byes. Each repeated `--bot` creates a separate entrant. See the [rules](docs/rules.md) for chip accounting and scoring.
 
+## Run your own bot
+
+Start with the [participant quickstart](docs/bot-quickstart.md), which includes Python and C++ examples. The CLI accepts a folder or ZIP containing a root `bot.toml` and uses the same [versioned bot protocol](docs/bot-protocol.md) for both languages.
+
+```bash
+cargo build --locked -p runner
+target/debug/pokerbots check starters/python
+target/debug/pokerbots simulate --bot bundle:starters/python \
+  --bot call --bot raise --bot fold --bot call --bot fold --blocks 1 --seed 42
+```
+
 ## Tic Tac Toe poker rules
 
 - Seat exactly six players using a standard 52-card deck. Reset each stack to 100 BB at the start of every hand. Each player posts a 2 BB ante and receives four private cards. Use 100 chips per BB, with no blind posts or preflop betting.
@@ -38,11 +49,11 @@ deploy/               Local and hosted configuration
 .github/workflows/    CI and release builds
 ```
 
-Use Rust for the engine, runner, and Axum service. Keep game rules independent of clocks and I/O. Serve the small TypeScript frontend from the same origin as the API. PostgreSQL stores contest state and jobs. Private S3-compatible storage holds uploads and result artifacts.
+The engine, runner, and bot protocol use Rust. The hosted service will use Axum. Keep game rules independent of clocks and I/O. Serve the small TypeScript frontend from the same origin as the API. PostgreSQL stores contest state and jobs. Private S3-compatible storage holds uploads and result artifacts.
 
 A bot reads JSON Lines on stdin, writes replies on stdout, and sends diagnostics to stderr. The protocol includes `hello` / `ready`, `request_action` / `action`, `hand_result`, and `goodbye`. Each request supplies a request ID, deadline, the bot’s four cards, the nine board cells in row-major order, public stacks and hand history, and legal actions with bet-to and raise-to bounds. Use `null` for unrevealed cells. Keep deck seeds and opponents’ unrevealed cards inside the engine.
 
-Run hosted bots under gVisor on dedicated Linux workers. Use pinned runtime images, unprivileged execution, disabled networking, read-only submission mounts, and bounded writable space and output. Start with 512 MiB, one vCPU, a five-second ready handshake, and 100 ms per decision. Validate these settings before registration opens and publish them for all entrants. Substitute check when legal and fold otherwise for illegal, malformed, or timed-out decisions. A bot-attributable crash uses that fallback for the remainder of the session. A worker fault triggers a retry.
+The hosted design uses gVisor on dedicated Linux workers. Use pinned runtime images, unprivileged execution, disabled networking, read-only submission mounts, and bounded writable space and output. Start with 512 MiB, one vCPU, a five-second ready handshake, and 100 ms per decision. Validate these settings before registration opens and publish them for all entrants. Substitute check when legal and fold otherwise for illegal, malformed, or timed-out decisions. A bot-attributable crash uses that fallback for the remainder of the session. A worker fault triggers a retry.
 
 ## Bot creation and submission
 
@@ -64,6 +75,6 @@ Compute `BB/100 = 100 × net chips ÷ (chips per BB × hands played)`, including
 
 ## Delivery and verification
 
-The rules engine and built-in bot simulator are implemented. The next milestone adds the external bot protocol and starters, followed by the hosted submission portal and official runner. Test exact-card selection, reveal order, river betting, all-in behavior, side pots, and chip conservation. Exercise both submission profiles from a fresh machine and test activation at the cutoff. Kill a worker during a match and verify one result is committed after retry.
+The rules engine, simulator, bot protocol, and Python and C++ starters are available locally. The planned submission portal will reuse bundle validation and protocol checks with isolated workers. Test exact-card selection, reveal order, river betting, all-in behavior, side pots, and chip conservation. Exercise both submission profiles from a fresh machine and test activation at the cutoff. Kill a worker during a match and verify one result is committed after retry.
 
 Run a full staff rehearsal on the hosted workers before registration, including a representative mix of runtimes and slow bots. Target at least 18 table hands per second for a nominal 48-hour final. Monitor queue age, completed hands, retries, bot faults, and storage usage.

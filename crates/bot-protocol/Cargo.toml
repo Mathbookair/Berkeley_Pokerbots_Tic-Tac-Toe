@@ -1,0 +1,11 @@
+[package]
+name = "bot-protocol"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+poker-core = { path = "../poker-core" }
+serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

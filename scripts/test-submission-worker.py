@@ -81,7 +81,12 @@ def containers(*, active=False):
 
 def check_result(args, bundle, output, status, stage, reason=None):
     expected_exit = {"passed": 0, "rejected": 1, "worker_error": 2}[status]
-    context = (bundle.name, output.returncode, output.stdout, output.stderr)
+    context = (
+        bundle.name,
+        output.returncode,
+        output.stdout[:1024],
+        output.stderr[:1024],
+    )
     assert output.returncode == expected_exit, context
     assert len(output.stdout.splitlines()) == 1, context
     report = json.loads(output.stdout)
@@ -187,14 +192,17 @@ def main():
         )
         report = validate(args, bundle, "rejected", "protocol", "bot_exited")
         assert "fixture crash" in report["stderr_tail"], report
+        stderr_flood = """
+        if message["context"]["hand"] > 2:
+            for _ in range(20):
+                sys.stderr.write("x" * 65536)
+                sys.stderr.flush()
+"""
         bundle = fixture(
             "output-cap",
-            BOT.replace(
-                "        legal =",
-                '        sys.stderr.write("x" * (1024**2 + 4096))\n        legal =',
-            ),
+            BOT.replace("        legal =", stderr_flood + "        legal ="),
         )
-        validate(args, bundle, "rejected", "protocol", "output_limit")
+        validate(args, bundle, "rejected", "trial", "output_limit")
         memory_probe = """
 chunks = []
 for _ in range(9):

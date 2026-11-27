@@ -13,7 +13,7 @@ A bot reads UTF-8 JSON Lines from standard input and writes one newline-terminat
 | Engine → bot | `hand_result` | Includes `hand`, your signed `net_chips`, and `public` board and settlement details. No reply is expected. |
 | Engine → bot | `goodbye` | Exit promptly when you receive this message or when input closes. |
 
-A process lasts one table block. A tournament block is 1,000 hands. Local practice and the hosted submission trial default to 100 hands. You can keep state in memory across hands in that block. The runner stages a fresh working directory and starts a new process each block. The local CLI substitutes check or fold for invalid and late actions. After a crash it substitutes actions for the rest of the block. The check command reports the stage and the stderr tail when a bot fails.
+A process lasts one table block. A tournament block is 1,000 hands. Local practice and the hosted submission trial default to 100 hands. You can keep state in memory across hands in that block. The runner stages a fresh working directory and starts a new process each block. In hosted validation the bundle is read-only, networking is disabled, and writable scratch space is limited to 32 MiB under `/tmp`. The local CLI substitutes check or fold for invalid and late actions. After a crash it substitutes actions for the rest of the block. The check command reports the stage and the stderr tail when a bot fails.
 
 ## Decision context
 

@@ -97,6 +97,8 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
+      - name: Verify the worker cleanup units
+        run: systemd-analyze verify deploy/submission-worker/pokerbots-reap.service deploy/submission-worker/pokerbots-reap.timer
       - name: Install pinned gVisor
         shell: bash
         run: |

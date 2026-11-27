@@ -10,7 +10,7 @@
 
 ## Matched local measurements
 
-Release builds were run on Linux x86-64 with an AMD EPYC 9V74 and a two-CPU cgroup quota. Built-ins played 120,000 table hands. External profiles played 7,200 table hands each. All used one independent table runner, seed 42, and logging off. These are starter strategies with minimal thinking time.
+Release builds were run on Linux x86-64 with an AMD EPYC 9V74 and a two-CPU cgroup quota. Built-ins played 120,000 table hands. External profiles played 7,200 table hands each. All used one independent table runner, seed 42, and logging off. These are starter strategies with minimal thinking time. The original measurements used 120-hand table blocks and trusted local execution.
 
 | Profile | Before, table hands/s | After, table hands/s |
 |---|---:|---:|
@@ -30,10 +30,10 @@ A table hand includes everyone at one table. Completing full blocks and bye cycl
 
 | Entrants | Tables per block | Complete bye cycle | Table hands for the final | Hands per entrant |
 |---|---:|---:|---:|---:|
-| 30 | 5 | 1 block | 2,000,400 | 400,080 |
-| 50 | 8 | 25 blocks | 2,016,000 | 241,920 |
+| 30 | 5 | 1 block | 2,000,000 | 400,000 |
+| 50 | 8 | 25 blocks | 2,000,000 | 240,000 |
 
-The 50-team case rotates two byes in every block. To finish in 24 hours, sustain **23.2–23.3 table hands/s**. Aim for **31 table hands/s** in the rehearsal to leave about 30% rate headroom.
+With 1,000-hand blocks the 50-team case rotates two byes per block. To finish two million table hands in 24 hours, sustain **23.2 table hands/s**. Aim for **31 table hands/s** in the rehearsal to leave about 30% rate headroom.
 
 The scenarios below model five Python check/call bots taking about 15 Python decisions per table hand. Each estimate adds the measured 1.29 ms starter overhead per hand. It assumes similar table speeds and accounts for the simulator finishing every table before it reseats the next block. With 30 teams and four slots, the fifth table needs a second wave, so the average is 2.5 active tables. At five slots all five tables can play together.
 
@@ -46,11 +46,11 @@ The scenarios below model five Python check/call bots taking about 15 Python dec
 
 At 30 teams and five active tables, **11–22 hours** is a planning range for bots averaging 5–10 ms of extra work per decision, with a 30% time allowance. A 25 ms average can take longer than a day. The range uses the workload assumption and has not been measured on the i9. Aggressive bots can add decisions per hand. CPU and memory contention, sandbox startup, and logging affect the wall time. The estimate assumes one native bot per table with starter-like decision time. On the audit machine, two local workers did not give a twofold speedup. Measure sustained throughput on the target machine with the deployed runtime, turn deadlines, and real bots.
 
-## Rehearse on the competition host
+## Rehearse trusted bots on WSL2
 
 1. Use an Ubuntu WSL2 distribution and clone the repo inside its Linux filesystem, such as `~/pokerbots`. Check the allocated CPUs, RAM, and disk with `nproc`, `free -h`, and `df -h .`. Install stable Rust, Python 3, curl, and a C++17 toolchain.
 2. Rehearse four concurrent tables for both field sizes. Try five for 30 teams and six for 50 teams once CPU and memory look stable. The planned 512 MiB limit is 12 GiB across four fully populated tables, 15 GiB across five, and 24 GiB across eight, before WSL, worker, and storage overhead. Keep enough RAM for Windows during the rehearsal.
-3. Run representative bots under the actual hosted isolation before opening uploads. The current program runs trusted local bots, and the deployment still needs an isolated Linux worker and a test of its runtime, network, and resource limits.
+3. Run representative bots under the actual hosted isolation before opening uploads. Use the [staff submission worker](submission-worker.md) on dedicated Linux and verify its runtime, network, and resource limits there.
 4. Estimate log storage separately. Two 600-hand local samples project to about 3 GiB of raw JSONL at two million hands for check/call play and 17 GiB for repeated raising. Official retention needs to account for the actual field, artifacts, and backups.
 5. In GitHub, require the `test` and `dependency-audit` checks on `main` if failed checks should block merges.
 
@@ -61,4 +61,4 @@ python3 scripts/benchmark.py --profile mostly-python --hands 120000 --entrants 3
 python3 scripts/benchmark.py --profile mostly-python --hands 120000 --entrants 50 --jobs 4
 ```
 
-The benchmark validates equal hand exposure for entrants and chip conservation. It reports timing and substituted decisions. Use a result with zero substitutions to estimate that workload, then confirm throughput with the event's real bots and log settings. Independent simulator processes can be timed with `--workers` when comparing against an earlier runner build.
+The benchmark validates equal hand exposure for entrants and chip conservation. It reports timing and substituted decisions. Use a result with zero substitutions to estimate that workload, then confirm throughput with the event's real bots and log settings. Independent simulator processes can be timed with `--workers`. Pass `--hands-per-block 120` to use the original block length, or use the matching script from the earlier revision when testing an older runner.

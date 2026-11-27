@@ -1,0 +1,8 @@
+[Unit]
+Description=Remove expired Pokerbots validation containers
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /usr/local/libexec/pokerbots-reap.py
+TimeoutStartSec=1min

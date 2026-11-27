@@ -1,5 +1,8 @@
 use clap::{Parser, Subcommand, ValueEnum};
-use runner::{check_bot, simulate_tables, Bot, Bundle, Score, Strategy};
+use runner::{
+    check_bot, practice_roster, simulate_with_block_length, validate_submission, Bot, Bundle,
+    Score, Strategy, HANDS_PER_BLOCK, MAX_HANDS_PER_BLOCK, PRACTICE_HANDS,
+};
 use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::num::NonZeroUsize;
@@ -17,6 +20,13 @@ struct Cli {
 enum Command {
     /// Validate a bot folder or ZIP and run scripted checks.
     Check { path: PathBuf },
+    /// Validate a submission ZIP in the dedicated Linux worker sandbox.
+    ValidateSubmission {
+        path: PathBuf,
+        /// Locally provisioned runtime image ID in sha256:... form.
+        #[arg(long)]
+        image: String,
+    },
     /// Package a bot folder as a submission ZIP.
     Package {
         folder: PathBuf,
@@ -26,9 +36,12 @@ enum Command {
     /// Check a bot, then play it against five built-in opponents.
     Practice {
         path: PathBuf,
-        /// Number of 120-hand blocks.
+        /// Number of table blocks.
         #[arg(long, default_value_t = 1)]
         blocks: u32,
+        /// Hands at one table before processes restart and seats rotate.
+        #[arg(long, default_value_t = PRACTICE_HANDS, value_parser = clap::value_parser!(u32).range(1..=i64::from(MAX_HANDS_PER_BLOCK)))]
+        hands_per_block: u32,
         /// Seed used for repeatable seating and deals.
         #[arg(long, default_value_t = 42)]
         seed: u64,
@@ -36,14 +49,24 @@ enum Command {
         #[arg(long)]
         hand_log: Option<PathBuf>,
     },
-    /// Run a local match for complete 120-hand table blocks.
+    /// Run a local match for complete table blocks.
     Simulate {
         /// A built-in (fold, call, raise) or bundle:PATH. Repeat at least six times.
         #[arg(long, required = true)]
         bot: Vec<String>,
-        /// Number of 120-hand blocks, including any rotating byes.
-        #[arg(long)]
-        blocks: u32,
+        /// Number of table blocks, including any rotating byes.
+        #[arg(
+            long,
+            required_unless_present = "min_table_hands",
+            conflicts_with = "min_table_hands"
+        )]
+        blocks: Option<u32>,
+        /// Minimum table hands across the field, rounded up to a complete bye cycle.
+        #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
+        min_table_hands: Option<u64>,
+        /// Hands at one table before processes restart and seats rotate.
+        #[arg(long, default_value_t = HANDS_PER_BLOCK, value_parser = clap::value_parser!(u32).range(1..=i64::from(MAX_HANDS_PER_BLOCK)))]
+        hands_per_block: u32,
         /// Seed used for repeatable seating and deals.
         #[arg(long)]
         seed: u64,
@@ -59,6 +82,15 @@ enum Command {
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
     let command = Cli::parse().command;
+    if let Command::ValidateSubmission { path, image } = command {
+        let report = validate_submission(&path, &image, shutdown_signal()).await;
+        if let Err(error) = serde_json::to_writer(std::io::stdout().lock(), &report) {
+            eprintln!("could not write validation report: {error}");
+            return ExitCode::from(2);
+        }
+        println!();
+        return ExitCode::from(report.exit_code());
+    }
     let result = tokio::select! {
         biased;
         interrupted = shutdown_signal() => {
@@ -109,6 +141,9 @@ async fn shutdown_signal() -> std::io::Result<u8> {
 
 async fn run(command: Command) -> Result<(), String> {
     match command {
+        Command::ValidateSubmission { .. } => {
+            unreachable!("worker commands run with their own shutdown")
+        }
         Command::Check { path } => {
             validate(&load(&path)?).await?;
             println!("passed: bundle, handshake, and scripted flop, turn, and river decisions");
@@ -129,6 +164,7 @@ async fn run(command: Command) -> Result<(), String> {
         Command::Practice {
             path,
             blocks,
+            hands_per_block,
             seed,
             hand_log,
         } => {
@@ -137,16 +173,17 @@ async fn run(command: Command) -> Result<(), String> {
             }
             let bundle = load(&path)?;
             validate(&bundle).await?;
-            eprintln!("Check passed. Playing {blocks} block(s) against five built-in opponents.");
-            let bots = [
-                Bot::Bundle(bundle),
-                Bot::BuiltIn(Strategy::Call),
-                Bot::BuiltIn(Strategy::Raise),
-                Bot::BuiltIn(Strategy::Fold),
-                Bot::BuiltIn(Strategy::Call),
-                Bot::BuiltIn(Strategy::Fold),
-            ];
-            let scores = play(&bots, blocks, seed, NonZeroUsize::MIN, hand_log).await?;
+            eprintln!("Check passed. Playing {blocks} block(s) of {hands_per_block} hands against five built-in opponents.");
+            let bots = practice_roster(bundle);
+            let scores = play(
+                &bots,
+                blocks,
+                seed,
+                NonZeroUsize::MIN,
+                hands_per_block,
+                hand_log,
+            )
+            .await?;
             print_scores(&scores, true);
             let bot = scores
                 .iter()
@@ -171,6 +208,8 @@ async fn run(command: Command) -> Result<(), String> {
         Command::Simulate {
             bot,
             blocks,
+            min_table_hands,
+            hands_per_block,
             seed,
             jobs,
             hand_log,
@@ -185,8 +224,17 @@ async fn run(command: Command) -> Result<(), String> {
                     }
                 })
                 .collect::<Result<_, _>>()?;
+            let blocks = match min_table_hands {
+                Some(target) => runner::schedule::Schedule::blocks_for_target(
+                    bots.len(),
+                    hands_per_block,
+                    target,
+                )
+                .map_err(|error| error.to_string())?,
+                None => blocks.expect("clap requires a block count or a target"),
+            };
             let has_external = bots.iter().any(|bot| matches!(bot, Bot::Bundle(_)));
-            let scores = play(&bots, blocks, seed, jobs, hand_log).await?;
+            let scores = play(&bots, blocks, seed, jobs, hands_per_block, hand_log).await?;
             print_scores(&scores, has_external);
         }
     }
@@ -208,6 +256,7 @@ async fn play(
     blocks: u32,
     seed: u64,
     jobs: NonZeroUsize,
+    hands_per_block: u32,
     hand_log: Option<PathBuf>,
 ) -> Result<Vec<Score<String>>, String> {
     let mut log = hand_log
@@ -217,11 +266,12 @@ async fn play(
                 .map_err(|error| format!("opening hand log {}: {error}", path.display()))
         })
         .transpose()?;
-    let scores = simulate_tables(
+    let scores = simulate_with_block_length(
         bots,
         blocks,
         seed,
         jobs,
+        hands_per_block,
         log.as_mut().map(|log| log as &mut dyn Write),
     )
     .await

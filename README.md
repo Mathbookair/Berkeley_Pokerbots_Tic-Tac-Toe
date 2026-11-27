@@ -2,14 +2,28 @@
 
 The competition is open to registered teams. Teams have three weeks to build and validate a bot. After the deadline, the platform freezes one active bot per team, simulates at least two million table hands, and ranks teams by net big blinds per 100 hands.
 
+## Run a local match
+
+Install stable Rust, then run the tests and a two-block match with 12 built-in entrants.
+
+```bash
+cargo test --workspace --locked
+cargo run --locked -p runner --bin pokerbots -- simulate \
+  --bot raise --bot call --bot fold --bot raise --bot call --bot fold \
+  --bot raise --bot call --bot fold --bot raise --bot call --bot fold \
+  --blocks 2 --seed 42
+```
+
+The simulator plays 120 hands per table per block. It reshuffles the active entrants after each block. This example plays 480 table hands and gives every entrant 240 hands. With seven entrants, use a multiple of seven blocks so that all entrants get the same number of byes. Each repeated `--bot` creates a separate entrant. See the [rules](docs/rules.md) for chip accounting and scoring.
+
 ## Tic Tac Toe poker rules
 
-- Seat two to six players using a standard 52-card deck. Reset each stack to 100 BB at the start of every hand. Each player posts a 2 BB ante and receives four private cards. Use 100 chips per BB, with no blind posts or preflop betting.
-- Reveal the four edge-center cards on the flop, the four corners on the turn, and the center card on the river. Hold a no-limit betting round after each reveal. The first eligible seat clockwise from the button acts first. Rotate the button each hand.
+- Seat exactly six players using a standard 52-card deck. Reset each stack to 100 BB at the start of every hand. Each player posts a 2 BB ante and receives four private cards. Use 100 chips per BB, with no blind posts or preflop betting.
+- Reveal the four edge-center cells `[1, 3, 5, 7]` on the flop, the four corner cells `[0, 2, 6, 8]` on the turn, and the center cell `[4]` on the river. Indices are zero-based and row-major. Hold a no-limit betting round after each reveal. The first eligible seat clockwise from the button acts first. Rotate the button each hand.
 - The minimum opening bet is 1 BB. A full raise must increase the bet by at least the last full raise increment. Short all-ins are legal and reopen action for an already-acted player once the total increase that player faces reaches a full raise. Return uncalled chips, settle side pots independently, and award odd chips clockwise from the button.
 - At showdown, score the best standard high hand made from exactly two private cards and exactly three board cards on one row, column, or diagonal. There are 48 candidate hands. When everyone but one player folds, award the pot immediately. If further betting is impossible, reveal the remaining board and settle the pots.
 
-## Repository and architecture
+## Planned hosted architecture
 
 ```text
 crates/poker-core/     Pure poker rules, evaluator, and settlement
@@ -42,7 +56,7 @@ GitHub hosts source, rules, releases, and an optional participant workflow that 
 
 ## Official run and scoring
 
-Shuffle the entire field independently each round and partition it into balanced tables of up to six. Each team appears once per round. Play 120 hands per table session with one process per entrant for that session. Run complete rounds until the schedule includes at least two million table hands. Every team plays the same number of hands, with a complete button rotation in each session.
+Seat exactly six entrants at each table. Play 120 hands per table in each block, then reshuffle opponents and seats. The dealer button still rotates after every hand. If the roster does not divide evenly into full tables, rotate byes in complete cycles so each entrant plays the same number of hands. Finish the official run at a cycle boundary after at least two million table hands. Hosted sessions will use one process per entrant for each block they play.
 
 Persist each session’s roster, digests, and private deal seed. Derive deal and seating randomness separately. Use renewable leases and accept results only from the current attempt. Retry worker failures using the same roster and deal seed. Require exactly one committed result per session before publication.
 
@@ -50,6 +64,6 @@ Compute `BB/100 = 100 × net chips ÷ (chips per BB × hands played)`, including
 
 ## Delivery and verification
 
-Build the rules engine and local CLI first, followed by the starters, hosted submission portal, and official scheduler and scorer. Test exact-card selection, reveal order, river betting, all-in behavior, side pots, and chip conservation. Exercise both submission profiles from a fresh machine and test activation at the cutoff. Kill a worker during a match and verify one result is committed after retry.
+The rules engine and built-in bot simulator are implemented. The next milestone adds the external bot protocol and starters, followed by the hosted submission portal and official runner. Test exact-card selection, reveal order, river betting, all-in behavior, side pots, and chip conservation. Exercise both submission profiles from a fresh machine and test activation at the cutoff. Kill a worker during a match and verify one result is committed after retry.
 
 Run a full staff rehearsal on the hosted workers before registration, including a representative mix of runtimes and slow bots. Target at least 18 table hands per second for a nominal 48-hour final. Monitor queue age, completed hands, retries, bot faults, and storage usage.

@@ -202,7 +202,7 @@ struct DockerInfo {
     cgroup_version: String,
     memory_limit: bool,
     swap_limit: bool,
-    #[serde(rename = "CPUCfsQuota")]
+    #[serde(rename = "CpuCfsQuota", alias = "CPUCfsQuota")]
     cpu_quota: bool,
     pids_limit: bool,
 }
@@ -313,8 +313,10 @@ impl<'a> Worker<'a> {
         let info = self
             .control(&["info", "--format", "{{json .}}"], "docker_unavailable")
             .await?;
-        let info: DockerInfo = serde_json::from_slice(&info.stdout)
-            .map_err(|_| Problem::worker("docker_unavailable"))?;
+        let info: DockerInfo = serde_json::from_slice(&info.stdout).map_err(|error| {
+            eprintln!("Worker could not read Docker resource controls ({error})");
+            Problem::worker("resource_controls_unavailable")
+        })?;
         let runsc = info
             .runtimes
             .get("runsc")

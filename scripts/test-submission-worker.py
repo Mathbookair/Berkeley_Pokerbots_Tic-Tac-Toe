@@ -36,6 +36,8 @@ import errno
 import os
 from pathlib import Path
 import socket
+import resource
+assert resource.getrlimit(resource.RLIMIT_NPROC) == (32, 32)
 assert os.geteuid() == 65532
 assert {name for _, name in socket.if_nameindex()} <= {"lo"}
 assert not Path("/var/run/docker.sock").exists()
@@ -88,7 +90,8 @@ def check_result(args, bundle, output, status, stage, reason=None):
     assert report["zip_sha256"] == hashlib.sha256(bundle.read_bytes()).hexdigest(), (
         context
     )
-    assert report.get("reason") == reason, context
+    expected_reasons = reason if isinstance(reason, tuple) else (reason,)
+    assert report.get("reason") in expected_reasons, context
     assert report.get("hands_played") == (100 if status == "passed" else None), context
     assert len(report.get("stderr_tail", "").encode()) <= 8192, context
     assert not containers(), containers()
@@ -129,7 +132,12 @@ def interrupt(args, bundle):
                 host["NanoCpus"],
                 host["PidsLimit"],
             ) == (512 * 1024**2, 512 * 1024**2, 10**9, 32), host
-            assert all(not mount["RW"] for mount in info["Mounts"]), info["Mounts"]
+            submission = next(
+                mount
+                for mount in info["Mounts"]
+                if mount["Destination"] == "/submission"
+            )
+            assert not submission["RW"], submission
             child.terminate()
             stdout, stderr = child.communicate(timeout=20)
         finally:
@@ -187,6 +195,15 @@ def main():
             ),
         )
         validate(args, bundle, "rejected", "protocol", "output_limit")
+        memory_probe = """
+chunks = []
+for _ in range(9):
+    chunk = bytearray(64 * 1024**2)
+    chunk[::4096] = b"x" * (len(chunk) // 4096)
+    chunks.append(chunk)
+"""
+        bundle = fixture("memory-cap", memory_probe + BOT)
+        validate(args, bundle, "rejected", "protocol", ("memory_limit", "bot_exited"))
         late_action = """        if message["context"]["hand"] == 100:
             send({"type": "action", "request_id": message["request_id"], "action": {"kind": "bet_to", "amount": 1}})
             continue

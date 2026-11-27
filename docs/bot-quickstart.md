@@ -30,7 +30,7 @@ target/debug/pokerbots practice starters/cpp
 target/debug/pokerbots practice my-bot --hand-log hands.jsonl
 ```
 
-The log records public actions, boards, payouts, and substitutions. Each substitution points to its action number inside that hand. It excludes private cards and seeds. Use stderr for debug prints from your own bot. Practice reports the first bot fault and a limited stderr tail. Pick a new hand-log filename for each run.
+The log records public actions, boards, payouts, and substitutions. Each substitution points to its action number inside that hand. It excludes private cards and seeds. Use stderr for debug prints from your own bot. Practice reports the first bot fault and a limited stderr tail. Pick a new hand-log filename for each run. Ctrl+C stops the local run and terminates active bot processes.
 
 For a quicker diagnostic, `pokerbots check my-bot` checks the bundle, readiness handshake, and scripted decisions on all three streets. The local CLI executes bot code with your own account privileges, so use it for code you trust.
 

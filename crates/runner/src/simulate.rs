@@ -10,6 +10,7 @@ use poker_core::{
 use rand::{rngs::StdRng, seq::SliceRandom, Rng, SeedableRng};
 use serde::Serialize;
 use std::cmp::Reverse;
+use std::fmt::Display;
 use std::io::{self, Write};
 use std::num::NonZeroUsize;
 
@@ -121,10 +122,18 @@ struct SeatStats {
 }
 
 impl SeatStats {
-    fn record_fault(&mut self, fault: Fault) {
-        self.first_fault
-            .get_or_insert_with(|| fault.to_string().chars().take(512).collect());
+    fn record_fault(&mut self, location: impl Display, fault: Fault) {
+        self.first_fault.get_or_insert_with(|| {
+            let message: String = fault.to_string().chars().take(512).collect();
+            format!("{location}: {message}")
+        });
     }
+}
+
+struct TableResult {
+    roster: [usize; SEATS],
+    seats: [SeatStats; SEATS],
+    hands: Vec<HandLog>,
 }
 
 enum Player {
@@ -161,7 +170,14 @@ impl Player {
                     if fault.ends_session() {
                         process.disable();
                     }
-                    score.record_fault(fault);
+                    score.record_fault(
+                        format_args!(
+                            "hand {hand}, {:?}, action {}",
+                            decision.street,
+                            decision.history.len() + 1
+                        ),
+                        fault,
+                    );
                 }
             }
         }
@@ -177,7 +193,7 @@ impl Player {
         if let Self::External(process) = self {
             if process.active() {
                 if let Err(fault) = process.hand_result(hand, seat, result).await {
-                    score.record_fault(fault);
+                    score.record_fault(format_args!("after hand {hand}"), fault);
                     process.disable();
                 }
             }
@@ -230,12 +246,16 @@ pub async fn simulate_tables(
                 let decks = (0..HANDS_PER_BLOCK)
                     .map(|_| shuffled_deck(&mut deals))
                     .collect();
-                let log_location = record_hands.then_some((block_index + 1, table_index + 1));
-                play_table(bots, roster, decks, log_location)
+                let location = (block_index + 1, table_index + 1);
+                play_table(bots, roster, decks, location, record_hands)
             });
         let mut active = stream::iter(tables).buffered(jobs.get());
         while let Some(result) = active.next().await {
-            let (roster, seats, hands) = result?;
+            let TableResult {
+                roster,
+                seats,
+                hands,
+            } = result?;
             for (entrant, seat) in roster.into_iter().zip(seats) {
                 let score = &mut scores[entrant];
                 score.hands += HANDS_PER_BLOCK as u64;
@@ -252,6 +272,8 @@ pub async fn simulate_tables(
                 }
             }
         }
+        // A fully built-in block may never wait on I/O.
+        tokio::task::yield_now().await;
     }
     scores.sort_by_key(|score| (Reverse(score.net_chips), score.entrant));
     Ok(scores)
@@ -261,8 +283,10 @@ async fn play_table(
     bots: &[Bot],
     roster: [usize; SEATS],
     decks: Vec<Deck>,
-    log_location: Option<(usize, usize)>,
-) -> Result<([usize; SEATS], [SeatStats; SEATS], Vec<HandLog>), SimulationError> {
+    location: (usize, usize),
+    record_hands: bool,
+) -> Result<TableResult, SimulationError> {
+    let (block, table) = location;
     let mut seats: [SeatStats; SEATS] = std::array::from_fn(|_| SeatStats::default());
     let mut players = Vec::with_capacity(SEATS);
     for entrant in roster {
@@ -288,7 +312,7 @@ async fn play_table(
     .await;
     for (seat, result) in seats.iter_mut().zip(readiness) {
         if let Err(fault) = result {
-            seat.record_fault(fault);
+            seat.record_fault("handshake", fault);
         }
     }
 
@@ -303,7 +327,7 @@ async fn play_table(
             let score = &mut seats[seat];
             let prior_substitutions = score.substitutions;
             let action = players[seat].act(hand_number, &decision, score).await;
-            if log_location.is_some() && score.substitutions != prior_substitutions {
+            if record_hands && score.substitutions != prior_substitutions {
                 substitutions.push(Substitution {
                     action_number: decision.history.len() + 1,
                     seat,
@@ -318,7 +342,7 @@ async fn play_table(
             score.net_chips += i64::from(result.stacks[seat]) - i64::from(STARTING_STACK);
             players[seat].notify(hand_number, seat, result, score).await;
         }
-        if let Some((block, table)) = log_location {
+        if record_hands {
             records.push(HandLog {
                 block,
                 table,
@@ -335,6 +359,7 @@ async fn play_table(
     join_all(players.iter_mut().map(Player::shutdown)).await;
     for (seat, player) in seats.iter_mut().zip(&players) {
         if let (Some(fault), Player::External(process)) = (&mut seat.first_fault, player) {
+            *fault = format!("block {block}, table {table}, {fault}");
             let tail = process.stderr_tail();
             if !tail.is_empty() {
                 fault.push_str("\nstderr: ");
@@ -342,7 +367,11 @@ async fn play_table(
             }
         }
     }
-    Ok((roster, seats, records))
+    Ok(TableResult {
+        roster,
+        seats,
+        hands: records,
+    })
 }
 
 fn shuffled_deck(rng: &mut StdRng) -> Deck {

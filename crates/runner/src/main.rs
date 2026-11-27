@@ -58,13 +58,53 @@ enum Command {
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
-    match run(Cli::parse().command).await {
+    let command = Cli::parse().command;
+    let result = tokio::select! {
+        biased;
+        interrupted = shutdown_signal() => {
+            match interrupted {
+                Ok(status) => {
+                    eprintln!("Stopped the local run.");
+                    return ExitCode::from(status);
+                }
+                Err(error) => Err(format!("could not listen for shutdown: {error}")),
+            }
+        }
+        result = run(command) => result,
+    };
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("error: {error}");
+            for (index, line) in error.lines().enumerate() {
+                let prefix = if index == 0 { "error: " } else { "" };
+                eprintln!("{prefix}{}", line.escape_debug());
+            }
             ExitCode::FAILURE
         }
     }
+}
+
+#[cfg(unix)]
+async fn shutdown_signal() -> std::io::Result<u8> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    let status = Arc::new(AtomicUsize::new(0));
+    signal_hook::flag::register_usize(libc::SIGINT, Arc::clone(&status), 130)?;
+    signal_hook::flag::register_usize(libc::SIGTERM, Arc::clone(&status), 143)?;
+    loop {
+        let code = status.load(Ordering::Relaxed);
+        if code != 0 {
+            return Ok(code as u8);
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+#[cfg(not(unix))]
+async fn shutdown_signal() -> std::io::Result<u8> {
+    tokio::signal::ctrl_c().await.map(|()| 130)
 }
 
 async fn run(command: Command) -> Result<(), String> {
@@ -119,7 +159,7 @@ async fn run(command: Command) -> Result<(), String> {
                 );
                 return Err(format!(
                     "practice encountered a bot fault: {}",
-                    fault.lines().next().unwrap_or(fault).escape_debug()
+                    fault.lines().next().unwrap_or(fault)
                 ));
             }
             eprintln!(
@@ -158,13 +198,7 @@ async fn validate(bundle: &Bundle) -> Result<(), String> {
         if error.stderr_tail.is_empty() {
             error.to_string()
         } else {
-            let tail = error
-                .stderr_tail
-                .lines()
-                .map(|line| line.escape_debug().to_string())
-                .collect::<Vec<_>>()
-                .join("\n");
-            format!("{error}\nbot stderr:\n{tail}")
+            format!("{error}\nbot stderr:\n{}", error.stderr_tail)
         }
     })
 }

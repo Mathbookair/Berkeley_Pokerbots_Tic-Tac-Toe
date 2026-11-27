@@ -192,6 +192,7 @@ fn crash_substitutes_for_the_block_and_keeps_a_bounded_stderr_tail() {
         String::from_utf8_lossy(&output.stderr)
     );
     let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("block 1, table 1, hand 1, Flop, action"));
     assert!(stderr.contains("tail-marker"));
     assert!(stderr.len() < 8500);
     let scores = String::from_utf8_lossy(&output.stdout);
@@ -445,4 +446,70 @@ fn mixed_external_tables_can_play_concurrently() {
         let fields: Vec<_> = line.split('\t').collect();
         fields[2] == "120" && fields[5] == "0"
     }));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn stopping_the_cli_terminates_an_active_bot() {
+    use std::process::Stdio;
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    let scratch = tempfile::tempdir().unwrap();
+    let pid_file = scratch.path().join("active-pid");
+    let quoted = serde_json::to_string(&pid_file).unwrap();
+    let root = fixture(&format!(
+        "import os, sys, time\nsys.stdin.readline()\nwith open({quoted}, 'w') as f: f.write(str(os.getpid()))\ntime.sleep(5)"
+    ));
+    let mut cli = Command::new(env!("CARGO_BIN_EXE_pokerbots"))
+        .arg("check")
+        .arg(root.path())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let bot_pid = loop {
+        if let Ok(raw_pid) = fs::read_to_string(&pid_file) {
+            if let Ok(pid) = raw_pid.parse::<libc::pid_t>() {
+                break pid;
+            }
+        }
+        if Instant::now() >= deadline {
+            let _ = cli.kill();
+            let _ = cli.wait();
+            panic!("the local bot did not reach its first decision");
+        }
+        thread::sleep(Duration::from_millis(10));
+    };
+
+    assert_eq!(
+        unsafe { libc::kill(cli.id() as libc::pid_t, libc::SIGTERM) },
+        0
+    );
+    let stopped = cli.wait_with_output().unwrap();
+    assert_eq!(
+        stopped.status.code(),
+        Some(143),
+        "{}",
+        String::from_utf8_lossy(&stopped.stderr)
+    );
+    assert!(String::from_utf8_lossy(&stopped.stderr).contains("Stopped the local run."));
+
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let proc_stat = format!("/proc/{bot_pid}/stat");
+    while let Ok(stat) = fs::read_to_string(&proc_stat) {
+        // A reparented child can briefly be a zombie while the system reaps it.
+        if stat
+            .rsplit_once(") ")
+            .is_some_and(|(_, fields)| fields.starts_with('Z'))
+        {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "local bot {bot_pid} is still running"
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
 }

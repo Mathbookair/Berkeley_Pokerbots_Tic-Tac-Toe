@@ -5,7 +5,7 @@
 - Updated the locked ZIP parser, Tokio, Bytes, and Rustix after the original Cargo.lock produced seven RustSec advisories and two unsoundness warnings. The updated lockfile passed the same scan with zero advisories and warnings. CI checks the lockfile for advisories and fails on unsound or yanked dependencies.
 - ZIP validation now checks local and central headers for consistency, rejects overlap and duplicate names, and retains the archive size, expanded size, and path checks.
 - The five-card evaluator uses a fixed-size rank buffer. The exhaustive test covers all 2,598,960 distinct five-card hands and checks the category distribution and 7,462 rank classes. A randomized hand test also exercises legality, termination, and chip conservation.
-- Table bots complete readiness and shutdown concurrently. The local simulator can run independent tables concurrently with `--jobs` and preserves the seeded deal order and log order. A clean shutdown can finish when the bot closes stdout. The runner still signals its process group before reaping it on Unix.
+- Table bots complete readiness and shutdown concurrently. The local simulator can run independent tables concurrently with `--jobs` and preserves the seeded deal order and log order. A clean shutdown can finish when the bot closes stdout. The runner signals its process group before reaping it on Unix. It also terminates active bots when a local run is interrupted.
 - `pokerbots practice` checks a bot and plays it against five opponents. `package` creates a ZIP without replacing an existing file. Public hand logs identify the exact action replaced when a bot fails to respond. CI checks Rust, Python, and C++ formatting and runs the participant workflow on both starter languages.
 
 ## Matched local measurements
@@ -33,16 +33,16 @@ A table hand includes everyone at one table. Completing full blocks and bye cycl
 
 The 50-team case rotates two byes in every block. The 48-hour finish requires about **11.7 table hands/s** for either field. Use **18 table hands/s** as the rehearsal target to leave operating headroom.
 
-To show how bot compute affects the schedule, the table below models five Python check/call bots taking 15 Python decisions per table hand. It adds the measured 1.29 ms starter overhead per hand and divides the work evenly across four, five, or eight concurrent tables. These are compute scenarios for planning. Measure sustained throughput on the target machine with the deployed runtime, turn deadlines, and real bots.
+The scenarios below model five Python check/call bots taking about 15 Python decisions per table hand. Each estimate adds the measured 1.29 ms starter overhead per hand. It assumes similar table speeds and accounts for the simulator finishing every table before it reseats the next block. With 30 teams and four slots, the fifth table needs a second wave, so the average is 2.5 active tables. At five slots all five tables can play together.
 
-| Average extra time per Python decision | Four tables | Five tables | Eight tables |
-|---|---:|---:|---:|
-| 1 ms | 2.3 h | 1.8 h | 1.1 h |
-| 5 ms | 10.6 h | 8.5 h | 5.3 h |
-| 10 ms | 21.0 h | 16.8 h | 10.5 h |
-| 25 ms | 52.3 h | 41.8 h | 26.1 h |
+| Average extra time per Python decision | 30 teams, 4 slots | 30 teams, 5 slots | 50 teams, 4 slots | 50 teams, 8 slots |
+|---|---:|---:|---:|---:|
+| 1 ms | 3.6 h | 1.8 h | 2.3 h | 1.1 h |
+| 5 ms | 17.0 h | 8.5 h | 10.7 h | 5.3 h |
+| 10 ms | 33.6 h | 16.8 h | 21.2 h | 10.6 h |
+| 25 ms | 83.6 h | 41.8 h | 52.7 h | 26.3 h |
 
-Aggressive bots can add decisions per hand. CPU and memory contention, sandbox startup, and logging also affect the wall time. This estimate assumes one native bot per table with starter-like decision time. In the preliminary mostly-Python profile on the audit machine, two local workers did not give a twofold speedup.
+These are compute scenarios for planning. Aggressive bots can add decisions per hand. CPU and memory contention, sandbox startup, and logging affect the wall time. The estimate assumes one native bot per table with starter-like decision time. On the audit machine, two local workers did not give a twofold speedup. Measure sustained throughput on the target machine with the deployed runtime, turn deadlines, and real bots.
 
 ## Rehearse on the competition host
 

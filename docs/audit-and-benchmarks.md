@@ -4,9 +4,9 @@
 
 - Updated the locked ZIP parser, Tokio, Bytes, and Rustix after the original Cargo.lock produced seven RustSec advisories and two unsoundness warnings. The updated lockfile passed the same scan with zero advisories and warnings. CI checks the lockfile for advisories and fails on unsound or yanked dependencies.
 - ZIP validation now checks local and central headers for consistency, rejects overlap and duplicate names, and retains the archive size, expanded size, and path checks.
-- The five-card evaluator uses a fixed-size rank buffer. The exhaustive test covers all 2,598,960 distinct five-card hands and checks the category distribution and 7,462 rank classes. A randomized hand test also exercises legality, termination, and chip conservation.
+- The five-card evaluator uses a fixed-size rank buffer. The exhaustive test covers all 2,598,960 distinct five-card hands and checks the category distribution and 7,462 rank classes. A local comparison confirmed identical encoded rankings for every one of those five-card hands. A randomized hand test also exercises legality, termination, and chip conservation.
 - Table bots complete readiness and shutdown concurrently. The local simulator can run independent tables concurrently with `--jobs` and preserves the seeded deal order and log order. A clean shutdown can finish when the bot closes stdout. The runner signals its process group before reaping it on Unix. It also terminates active bots when a local run is interrupted.
-- `pokerbots practice` checks a bot and plays it against five opponents. `package` creates a ZIP without replacing an existing file. Public hand logs identify the exact action replaced when a bot fails to respond. CI checks Rust, Python, and C++ formatting and runs the participant workflow on both starter languages.
+- `pokerbots practice` checks a bot and plays it against five opponents. `package` creates a ZIP without replacing an existing file. Public hand logs identify the exact action replaced when a bot fails to respond. CI checks Rust, Python, and C++ formatting, generates Rust documentation with warnings treated as errors, and runs the participant workflow on both starter languages.
 
 ## Matched local measurements
 

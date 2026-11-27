@@ -38,7 +38,7 @@ enum Command {
     },
     /// Run a local match for complete 120-hand table blocks.
     Simulate {
-        /// A built-in (fold, call, raise) or bundle:<path>. Repeat at least six times.
+        /// A built-in (fold, call, raise) or bundle:PATH. Repeat at least six times.
         #[arg(long, required = true)]
         bot: Vec<String>,
         /// Number of 120-hand blocks, including any rotating byes.

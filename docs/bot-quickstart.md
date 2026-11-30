@@ -37,6 +37,8 @@ cargo run --locked -p runner -- prepare my-bot --output submission.zip
 
 The command packages the folder, practices the exact ZIP for 100 hands, and saves it if the local run passes. It preserves any existing output, so use a new ZIP name for a new version. Your bot folder should contain a root `bot.toml`, its entrypoint, and its supporting files. Keep ZIPs, logs, credentials, and unrelated files outside the bot folder.
 
+In Codespaces, find `submission.zip` in the editor’s file explorer, right-click it, and choose **Download**. In Ubuntu under WSL2, run `explorer.exe .` from the repository folder to open the ZIP’s location in Windows.
+
 Open the [submission page](https://mathbookair.github.io/Berkeley_Pokerbots_Tic-Tac-Toe/#submit) when official submissions are open. Upload the ZIP through the private portal, wait for validation, and activate the passing version you want entered. If the page says submissions are closed, keep the ZIP locally. The browser ZIP check reads package metadata on your device. The hosted validator runs the bot in its own sandbox.
 
 ## Troubleshoot a bot

@@ -23,7 +23,7 @@ The staff worker checks the exact ZIP before it plays a 100-hand validation tria
 
 ## Official tournament
 
-Seat six entrants per table and reshuffle after each 1,000-hand block. Use `simulate --min-table-hands 2000000` to plan enough hands for the first qualifying complete bye cycle. The planned hosted scheduler keeps one process per entrant for a table block. The [rulebook](rules.md) describes equal playing time and ranking by exact BB/100 before display rounding.
+Seat six entrants per table and reshuffle after each 1,000-hand block. Use `simulate --min-table-hands 2000000` to run until the first complete bye cycle with at least two million table hands. The planned hosted scheduler keeps one process per entrant for a table block. The [rulebook](rules.md) describes equal playing time and ranking by exact BB/100 before display rounding.
 
 Persist each table block’s roster, artifact digests, and private deal seed. Use separate seating and deal randomness, renewable leases, and a single committed result per block. On worker failure retry the same roster and seed. During a hosted match, use check or fold for invalid or late actions. Use that fallback for the rest of a block after a bot-attributable crash.
 

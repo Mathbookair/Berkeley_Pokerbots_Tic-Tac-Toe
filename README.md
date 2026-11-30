@@ -2,6 +2,8 @@
 
 The competition is open to registered teams. Teams have three weeks to build and validate a bot. After the deadline, the platform freezes one active bot per team, simulates at least two million table hands, and ranks teams by net big blinds per 100 hands.
 
+The participant site includes an interactive rule guide, starter downloads, and a browser-local ZIP check. See the [GitHub Pages setup guide](docs/github-pages.md) to publish it.
+
 ## Run a local match
 
 Install stable Rust, then run the tests and a two-block match with 12 built-in entrants.
@@ -42,14 +44,14 @@ crates/bot-protocol/   Versioned JSON Lines messages and schemas
 crates/runner/         Bot lifecycle, table sessions, and local CLI
 crates/competition/    Axum API, workers, scheduling, and scoring
 starters/             Python SDK, native Linux starter, reference bots
-web/                  Participant portal
+web/                  Public participant site
 fixtures/             Rules, protocol, and scoring test cases
 docs/                 Rulebook, quickstart, architecture, and staff runbook
 deploy/               Local and hosted configuration
 .github/workflows/    CI and release builds
 ```
 
-The engine, runner, and bot protocol use Rust. The hosted service will use Axum. Keep game rules independent of clocks and I/O. Serve the small TypeScript frontend from the same origin as the API. PostgreSQL stores contest state and jobs. Private S3-compatible storage holds uploads and result artifacts.
+The engine, runner, and bot protocol use Rust. The hosted service will use Axum. Keep game rules independent of clocks and I/O. The public participant site deploys to GitHub Pages and links to a separate HTTPS submission portal. PostgreSQL stores contest state and jobs. Private S3-compatible storage holds uploads and result artifacts.
 
 A bot reads JSON Lines on stdin, writes replies on stdout, and sends diagnostics to stderr. The protocol includes `hello` / `ready`, `request_action` / `action`, `hand_result`, and `goodbye`. Each request supplies a request ID, deadline, the bot’s four cards, the nine board cells in row-major order, public stacks and hand history, and legal actions with bet-to and raise-to bounds. Use `null` for unrevealed cells. Keep deck seeds and opponents’ unrevealed cards inside the engine.
 
@@ -57,7 +59,7 @@ The [staff submission validator](docs/submission-worker.md) uses gVisor on dedic
 
 ## Bot creation and submission
 
-1. Download a starter and prebuilt CLI from GitHub Releases. The Python starter exposes `act(context, legal)`. The native starter documents a reproducible Linux x86-64 build.
+1. Download starter source from the participant site and build the runner using the quickstart. The Python starter exposes `act(context, legal)`. The native starter documents a reproducible Linux x86-64 build.
 2. Run `pokerbots check` for protocol fixtures and `pokerbots simulate` for local matches against reference bots. Simulations produce BB/100 and a local hand history.
 3. Upload a ZIP privately through the contest site after verifying an email address. Support one team membership per participant. Include a root `bot.toml` with `protocol_version`, `runtime`, and `entrypoint`. Launch profiles support Python with the standard library or vendored pure-Python dependencies and prebuilt native Linux x86-64 executables.
 4. The upload API returns `202` and a submission ID. Show the packaging, protocol, and trial stages with a short reason and bounded diagnostics on failure. Teams can revise uploads and explicitly activate any passing version during the build window. Hosted practice is limited to validation.

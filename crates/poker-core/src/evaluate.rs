@@ -110,7 +110,9 @@ fn group_ranks(sorted_desc: &[Rank; 5]) -> [(Rank, u8); 5] {
             used += 1;
         }
     }
-    groups[..used].sort_unstable_by(|a, b| b.1.cmp(&a.1).then(b.0.cmp(&a.0)));
+    if used < sorted_desc.len() {
+        groups[..used].sort_unstable_by(|a, b| b.1.cmp(&a.1).then(b.0.cmp(&a.0)));
+    }
     groups
 }
 

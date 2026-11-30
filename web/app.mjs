@@ -43,7 +43,7 @@ const copyStatus = document.querySelector("#copy-status");
 const nativeNote = document.querySelector("#native-note");
 const pythonCommands = commands.textContent;
 const cppCommands = pythonCommands
-  .replace("cargo build", "sh starters/cpp/build.sh\ncargo build")
+  .replace("cargo run", "sh starters/cpp/build.sh\ncargo run")
   .replace("starters/python", "starters/cpp");
 
 for (const button of languageButtons) {

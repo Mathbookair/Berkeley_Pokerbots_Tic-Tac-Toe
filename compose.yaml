@@ -1,0 +1,15 @@
+services:
+  entrant:
+    platform: linux/amd64
+    build:
+      context: .devcontainer
+    working_dir: /workspace
+    volumes:
+      - .:/workspace
+      - entrant-cargo:/home/ubuntu/.cargo
+    stdin_open: true
+    tty: true
+    command: bash
+
+volumes:
+  entrant-cargo:

@@ -1,76 +1,103 @@
-# Build and test a poker bot
+# Entrant quickstart
 
-Start with [Python](../starters/python/) or [C++](../starters/cpp/). Your strategy receives four private cards, a nine-cell grid, and the legal actions. See the [game rules](rules.md) and [bot protocol](bot-protocol.md) for the full contract.
+## 1. Open a terminal
 
-## Set up your computer
+Choose one way to start. The same bot commands work in each terminal.
 
-- **Windows on x86-64.** Install Ubuntu 24.04 under WSL2. In Ubuntu, install stable Rust, Python 3.12, and `build-essential curl`. Clone the repo under your Linux home directory, for example `~/pokerbots`. Run the commands below in the Ubuntu terminal for both Python and C++.
-- **macOS on Apple Silicon or Intel.** Install stable Rust and Python 3.12 to develop a Python bot directly in Terminal. For C++ or another native language, build and test inside an Ubuntu amd64 container or on Linux x86-64 CI. The bot you submit is a Linux executable.
-- **Linux x86-64.** Install stable Rust and Python 3.12. Install a C++17 compiler and curl if you use the C++ starter.
+| Where you work | Quickest setup |
+| --- | --- |
+| Any device with a browser | [Open in GitHub Codespaces](https://codespaces.new/Mathbookair/Berkeley_Pokerbots_Tic-Tac-Toe?quickstart=1). Sign in to GitHub, create the codespace, and use its terminal once the container is ready. |
+| Windows, macOS, or Linux with Docker | [Open the entrant container](#docker). It already has Git, Rust, Python 3.12, and the C++ tools. Docker Desktop supplies the Linux environment on Windows and Mac. |
+| macOS with Python | [Install Git, Rust, and Python directly](#macos-python). Use the container or Linux CI for C++ and other native bots. |
+| Windows with WSL2 or Ubuntu Linux | [Install the local tools](#ubuntu-and-wsl2). On Windows, use the Ubuntu terminal for the rest of this guide. |
+| Other Linux distributions | Install Git, stable Rust, and Python 3.12 using your distribution’s tools, or use Docker. Native bots target Linux x86-64. |
 
-## First practice match
+## 2. Run your first match
 
-Use stable Rust and Python 3. Build the runner and try the included bot from the repository root.
+From the repository root, run the Python starter. The first run builds the runner, checks the bot, and plays 100 hands against five built-in opponents.
 
 ```bash
-cargo build --locked -p runner
-target/debug/pokerbots practice starters/python
+cargo run --locked -p runner -- practice starters/python
 ```
 
-The command checks the bot and plays 100 hands against five built-in opponents, the same hand count as the submission trial. The scoreboard shows BB/100 and substituted decisions. To test opponent modeling over a full tournament block, pass `--hands-per-block 1000`. Use `--blocks 2` to test a process restart after rotation. Use `--seed 123` to try a different deal. For a larger roster, `simulate --jobs 4` can play up to four independent tables at once.
+Pick a starter to make your own bot.
 
-The GitHub CI artifact named `pokerbots-local-starters` includes an Ubuntu-built Linux x86-64 runner and both tested ZIPs for repository collaborators.
+| Starter | Copy and edit | Build step |
+| --- | --- | --- |
+| Python | Run `cp -R starters/python my-bot`, then edit `act(context, legal)` in `my-bot/bot.py`. Keep `pokerbots_sdk.py` beside it. | Python runs the source directly. |
+| C++ | Run `cp -R starters/cpp my-bot`, then edit `act` in `my-bot/bot.cpp`. | Run `sh my-bot/build.sh` on Linux x86-64 or in the entrant container after each edit. |
 
-## Change the strategy
+Practice your version with `cargo run --locked -p runner -- practice my-bot`. Look for **zero substitutions**. BB/100 shows the result against the practice opponents. See the [game rules](rules.md) and [bot protocol](bot-protocol.md) for action formats and timing.
 
-Copy the Python starter into a dedicated working folder. Edit `act(context, legal)` in `bot.py` and keep `pokerbots_sdk.py` beside it. The included strategy checks or calls. You can also [build the C++ starter](../starters/cpp/build.sh) on Linux x86-64 using a C++17 compiler, curl, and static C++ libraries.
+## 3. Prepare the file to submit
 
 ```bash
-sh starters/cpp/build.sh
-target/debug/pokerbots practice starters/cpp
+cargo run --locked -p runner -- prepare my-bot --output submission.zip
 ```
 
-On a Mac, you can build and practice the C++ starter with Docker Desktop. From the repository root, start an amd64 Ubuntu container and keep its build output inside the container.
+The command packages the folder, practices the exact ZIP for 100 hands, and saves it if the local run passes. It preserves any existing output, so use a new ZIP name for a new version. Your bot folder should contain a root `bot.toml`, its entrypoint, and its supporting files. Keep ZIPs, logs, credentials, and unrelated files outside the bot folder.
+
+In Codespaces, find `submission.zip` in the editor’s file explorer, right-click it, and choose **Download**. In Ubuntu under WSL2, run `explorer.exe .` from the repository folder to open the ZIP’s location in Windows.
+
+Open the [submission page](https://mathbookair.github.io/Berkeley_Pokerbots_Tic-Tac-Toe/#submit) when official submissions are open. Upload the ZIP through the private portal, wait for validation, and activate the passing version you want entered. If the page says submissions are closed, keep the ZIP locally. The browser ZIP check reads package metadata on your device. The hosted validator runs the bot in its own sandbox.
+
+## Troubleshoot a bot
+
+| What you see | What to do |
+| --- | --- |
+| Missing `bot.toml` or entrypoint | Point the command at `my-bot`, and confirm the manifest and entrypoint match. For the C++ starter, the entrypoint is the compiled `bot` file. |
+| Malformed reply or timeout | Run `cargo run --locked -p runner -- check my-bot` for the handshake and scripted decisions. Keep debug output on stderr. Each action has 100 ms including I/O. |
+| Substituted decisions during practice | Run `cargo run --locked -p runner -- practice my-bot --hand-log hands.jsonl`. Match the reported hand, street, and action to the public JSON Lines log. Use a new log filename for each run. |
+| A strategy takes time to learn | Add `--hands-per-block 1000` to `practice` to use an official-length block. Add `--blocks 2` to test what happens when the process restarts at rotation. |
+| You already have a ZIP | Run `cargo run --locked -p runner -- practice submission.zip` to test it. The original `package` command is also available for a ZIP without a practice run. |
+
+The hand log includes public actions, boards, payouts, and substitutions. Use the local runner for bot code you trust.
+
+## Docker
+
+Install and start [Docker Desktop](https://www.docker.com/products/docker-desktop/) on Windows or macOS, or use Docker with Compose on Linux. [Download the repository ZIP](https://github.com/Mathbookair/Berkeley_Pokerbots_Tic-Tac-Toe/archive/refs/heads/main.zip) and extract it, or clone the repo using Git. Open the extracted repository folder that contains `Cargo.toml`.
+
+- **VS Code** with the [Dev Containers extension](https://marketplace.visualstudio.com/items?itemName=ms-vscode-remote.remote-containers). Run **Dev Containers: Reopen in Container** from the Command Palette, then open a new terminal.
+- **Docker terminal** from the repository folder. Run the command below. Docker builds the image on first use. The terminal opens in `/workspace`, and your source and submission ZIPs stay in the repository folder on your computer.
 
 ```bash
-docker run --rm -it --platform linux/amd64 \
-  --mount "type=bind,source=$PWD,target=/source,readonly" ubuntu:24.04 bash
+docker compose run --build --rm entrant
 ```
 
-In that shell, run the commands below. On Apple Silicon, use amd64 Linux CI when you need to measure bot response time.
+The container targets Linux x86-64. On Apple Silicon it can run under emulation. Use an x86-64 Linux machine or CI for reliable timing.
+
+## macOS Python
+
+Install [Homebrew](https://brew.sh/), then run these commands in Terminal. The `export` line makes the Python 3.12 command available as `python3` in the current shell.
 
 ```bash
-apt-get update
-apt-get install -y --no-install-recommends build-essential ca-certificates curl
-curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs -o /tmp/rustup.sh
-sh /tmp/rustup.sh -y
+brew install git rust python@3.12
+export PATH="$(brew --prefix python@3.12)/libexec/bin:$PATH"
+git clone https://github.com/Mathbookair/Berkeley_Pokerbots_Tic-Tac-Toe.git
+cd Berkeley_Pokerbots_Tic-Tac-Toe
+```
+
+For another Terminal session, repeat the `export` line or add it to your shell startup file.
+
+## Ubuntu and WSL2
+
+On Windows, open PowerShell as administrator. Install Ubuntu 24.04, restart if Windows prompts you, and launch **Ubuntu 24.04** from the Start menu to finish creating your Linux user.
+
+```powershell
+wsl --install -d Ubuntu-24.04
+```
+
+Run the commands below in Ubuntu, either under WSL2 or on Linux. They install Git, Python 3.12, the C++ build tools, and stable Rust.
+
+```bash
+sudo apt update
+sudo apt install -y git curl ca-certificates python3 build-essential
+curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs -o /tmp/pokerbots-rustup.sh
+sh /tmp/pokerbots-rustup.sh -y --profile minimal
 . "$HOME/.cargo/env"
-mkdir /work
-tar -C /source --exclude=.git --exclude=target -cf - . | tar -C /work -xf -
-cd /work
-sh starters/cpp/build.sh
-cargo run --locked -p runner -- practice starters/cpp
+cd ~
+git clone https://github.com/Mathbookair/Berkeley_Pokerbots_Tic-Tac-Toe.git
+cd Berkeley_Pokerbots_Tic-Tac-Toe
 ```
 
-To keep a ZIP built in the container, also mount a dedicated host output directory with `--mount "type=bind,source=$PWD/submissions,target=/output"` (create it before starting the container) and run `target/debug/pokerbots package starters/cpp --output /output/submission.zip`. On amd64 Linux CI, run the same build, practice, and package commands on the CI host and save the ZIP as an artifact.
-
-## Debug a practice run
-
-```bash
-target/debug/pokerbots practice my-bot --hand-log hands.jsonl
-```
-
-The log records public actions, boards, payouts, and substitutions. Each substitution points to its action number inside that hand. It excludes private cards and seeds. Use stderr for debug prints from your own bot. Practice reports the first bot fault and a limited stderr tail. Pick a new hand-log filename for each run. Ctrl+C stops the local run and terminates active bot processes.
-
-For a quicker diagnostic, `pokerbots check my-bot` checks the bundle, readiness handshake, and scripted decisions on all three streets. The local CLI executes bot code with your own account privileges, so use it for code you trust.
-
-## Create the submission ZIP
-
-A dedicated bot folder should contain `bot.toml`, the entrypoint, and the files the bot needs. The packager includes the folder's contents. Keep unrelated files and previous ZIPs outside it.
-
-```bash
-target/debug/pokerbots package my-bot --output submission.zip
-target/debug/pokerbots practice submission.zip
-```
-
-The package command refuses to overwrite an existing ZIP. Practice the exact ZIP you plan to submit. The future competition portal will accept the same format.
+Under WSL2, keeping the checkout in your Ubuntu home directory helps builds and bot startup avoid cross-filesystem overhead.

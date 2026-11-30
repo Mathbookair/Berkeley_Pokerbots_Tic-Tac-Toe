@@ -43,7 +43,7 @@ target/release/pokerbots validate-submission submission.zip --image "$(cat /tmp/
 
 The worker checks the ZIP, runs scripted protocol checks, then starts a fresh sandbox for 100 hands against five reference bots. A passing bot completes every hand with zero substitutions and exits cleanly. The sandbox uses one vCPU, 512 MiB RAM without swap, 32 processes, a 32 MiB writable `/tmp`, and a read-only bundle. The handshake takes at most five seconds and each decision at most 100 ms, including I/O. Protocol output is limited to 16 MiB total and 1 MiB per line. Stderr is limited to 1 MiB total.
 
-The command writes one JSON object to stdout. Each report includes `status`, `stage` (`package`, `protocol`, or `trial`), `zip_sha256`, and `image_id`. The digest fields may be null if validation stops before they are known. A pass reports `hands_played: 100`. Other results include a stable `reason` code and, for bot faults, a hand, street, and action when applicable. The optional `stderr_tail` contains at most 8 KiB of bot-controlled text. Render it as plain text and restrict access to staff and the submitting team.
+The command writes one JSON object to stdout. Each report includes `status`, `stage` (`package`, `protocol`, or `trial`), `zip_sha256`, and `image_id`. The digest fields may be null if validation stops before they are known. A pass reports `hands_played: 100`. Other results include a stable `reason` code. When available, `detail` explains a package error and `fault` identifies a hand, street, and action. The optional `stderr_tail` contains at most 8 KiB of bot-controlled text. Render it as plain text and restrict access to staff and the submitting team.
 
 | Exit | Status | Staff action |
 | --- | --- | --- |

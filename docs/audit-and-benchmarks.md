@@ -6,7 +6,7 @@
 - ZIP validation now checks local and central headers for consistency, rejects overlap and duplicate names, and retains the archive size, expanded size, and path checks.
 - The five-card evaluator uses a fixed-size rank buffer. The exhaustive test covers all 2,598,960 distinct five-card hands and checks the category distribution and 7,462 rank classes. A local comparison confirmed identical encoded rankings for every one of those five-card hands. A randomized hand test also exercises legality, termination, and chip conservation.
 - Table bots complete readiness and shutdown concurrently. The local simulator can run independent tables concurrently with `--jobs` and preserves the seeded deal order and log order. A clean shutdown can finish when the bot closes stdout. The runner signals its process group before reaping it on Unix. It also terminates active bots when a local run is interrupted.
-- `pokerbots practice` checks a bot and plays it against five opponents. `package` creates a ZIP without replacing an existing file. Public hand logs identify the exact action replaced when a bot fails to respond. CI checks Rust, Python, and C++ formatting, generates Rust documentation with warnings treated as errors, and runs the participant workflow on both starter languages.
+- `pokerbots practice` checks a bot and plays it against five opponents. `prepare` creates and practices a submission ZIP without replacing an existing file. Public hand logs identify the exact action replaced when a bot fails to respond. CI checks Rust, Python, and C++ formatting, generates Rust documentation with warnings treated as errors, and runs the participant workflow on both starter languages.
 
 ## Matched local measurements
 
@@ -20,7 +20,7 @@ Release builds were run on Linux x86-64 with an AMD EPYC 9V74 and a two-CPU cgro
 | Six native starter bots | 261 | 715 |
 | Five Python and one native starter | — | 773 |
 
-The mostly-Python sustained run used two independent simulator processes on the same two-CPU audit machine. It completed **1,320,000 table hands in 25 min 10 sec**, or about **874 hands/s**. The benchmark validated chip conservation and scoring for every completed batch. The run ended after that checkpoint at the user's request. At that observed starter-bot rate, two million hands would take about **38 minutes**. The duration is an extrapolation on the audit machine. Participant bots and the hosted runtime can be slower.
+The mostly-Python sustained run used two independent simulator processes on the same two-CPU audit machine. It completed **1,320,000 table hands in 25 min 10 sec**, or about **874 hands/s**. The benchmark validated chip conservation and scoring for every completed batch. The run stopped at that checkpoint. At that observed starter-bot rate, two million hands would take about **38 minutes**. The duration is an extrapolation on the audit machine. Participant bots and the hosted runtime can be slower.
 
 ## Planning for the i9-12900K and WSL2
 

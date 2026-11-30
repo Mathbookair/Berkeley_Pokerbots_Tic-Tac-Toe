@@ -3,11 +3,13 @@ use runner::{
     check_bot, practice_roster, simulate_with_block_length, validate_submission, Bot, Bundle,
     Score, Strategy, HANDS_PER_BLOCK, MAX_HANDS_PER_BLOCK, PRACTICE_HANDS,
 };
-use std::fs::File;
-use std::io::{BufWriter, Write};
+use std::fs::{self, File};
+use std::io::{self, BufWriter, Write};
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+
+const DEFAULT_PRACTICE_SEED: u64 = 42;
 
 #[derive(Parser)]
 #[command(name = "pokerbots", about = "Play local six-handed Tic Tac Toe poker")]
@@ -33,6 +35,13 @@ enum Command {
         #[arg(long, short)]
         output: PathBuf,
     },
+    /// Package a bot, practice the exact ZIP, and save it if practice succeeds.
+    Prepare {
+        folder: PathBuf,
+        /// A new ZIP path. Existing files are preserved.
+        #[arg(long, short)]
+        output: PathBuf,
+    },
     /// Check a bot, then play it against five built-in opponents.
     Practice {
         path: PathBuf,
@@ -43,7 +52,7 @@ enum Command {
         #[arg(long, default_value_t = PRACTICE_HANDS, value_parser = clap::value_parser!(u32).range(1..=i64::from(MAX_HANDS_PER_BLOCK)))]
         hands_per_block: u32,
         /// Seed used for repeatable seating and deals.
-        #[arg(long, default_value_t = 42)]
+        #[arg(long, default_value_t = DEFAULT_PRACTICE_SEED)]
         seed: u64,
         /// Write public actions, substituted decisions, and payouts as JSON Lines.
         #[arg(long)]
@@ -149,15 +158,30 @@ async fn run(command: Command) -> Result<(), String> {
             println!("passed: bundle, handshake, and scripted flop, turn, and river decisions");
         }
         Command::Package { folder, output } => {
-            if !folder.is_dir() {
-                return Err(format!("expected a bot folder: {}", folder.display()));
-            }
-            let bundle = load(&folder)?;
-            bundle
+            load_folder(&folder)?
                 .write_zip(&output)
                 .map_err(|error| format!("writing ZIP {}: {error}", output.display()))?;
             println!(
-                "Created {}. Run pokerbots check on this ZIP before submitting it.",
+                "Created {}. Run pokerbots practice on this ZIP before submitting it.",
+                output.display()
+            );
+        }
+        Command::Prepare { folder, output } => {
+            match fs::symlink_metadata(&output) {
+                Ok(_) => return Err(format!("output already exists: {}", output.display())),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(format!("checking {}: {error}", output.display())),
+            }
+            let archive = load_folder(&folder)?
+                .stage_zip(&output)
+                .map_err(|error| format!("creating ZIP {}: {error}", output.display()))?;
+            let bundle = load(archive.path())?;
+            practice(bundle, 1, PRACTICE_HANDS, DEFAULT_PRACTICE_SEED, None).await?;
+            archive
+                .persist_noclobber(&output)
+                .map_err(|error| format!("saving {}: {}", output.display(), error.error))?;
+            println!(
+                "Prepared {} after {PRACTICE_HANDS} hands of local practice.",
                 output.display()
             );
         }
@@ -171,39 +195,7 @@ async fn run(command: Command) -> Result<(), String> {
             if blocks == 0 {
                 return Err("the block count must be positive".into());
             }
-            let bundle = load(&path)?;
-            validate(&bundle).await?;
-            eprintln!("Check passed. Playing {blocks} block(s) of {hands_per_block} hands against five built-in opponents.");
-            let bots = practice_roster(bundle);
-            let scores = play(
-                &bots,
-                blocks,
-                seed,
-                NonZeroUsize::MIN,
-                hands_per_block,
-                hand_log,
-            )
-            .await?;
-            print_scores(&scores, true);
-            let bot = scores
-                .iter()
-                .find(|score| score.entrant == 0)
-                .expect("practice bot is seated");
-            if let Some(fault) = &bot.first_fault {
-                eprintln!(
-                    "Your bot had {} substituted decision(s).",
-                    bot.substitutions
-                );
-                return Err(format!(
-                    "practice encountered a bot fault: {}",
-                    fault.lines().next().unwrap_or(fault)
-                ));
-            }
-            eprintln!(
-                "Your bot played {} hands at {:.2} BB/100 with zero substitutions.",
-                bot.hands,
-                bot.bb_per_100()
-            );
+            practice(load(&path)?, blocks, hands_per_block, seed, hand_log).await?;
         }
         Command::Simulate {
             bot,
@@ -238,6 +230,48 @@ async fn run(command: Command) -> Result<(), String> {
             print_scores(&scores, has_external);
         }
     }
+    Ok(())
+}
+
+async fn practice(
+    bundle: Bundle,
+    blocks: u32,
+    hands_per_block: u32,
+    seed: u64,
+    hand_log: Option<PathBuf>,
+) -> Result<(), String> {
+    validate(&bundle).await?;
+    eprintln!("Check passed. Playing {blocks} block(s) of {hands_per_block} hands against five built-in opponents.");
+    let bots = practice_roster(bundle);
+    let scores = play(
+        &bots,
+        blocks,
+        seed,
+        NonZeroUsize::MIN,
+        hands_per_block,
+        hand_log,
+    )
+    .await?;
+    print_scores(&scores, true);
+    let bot = scores
+        .iter()
+        .find(|score| score.entrant == 0)
+        .expect("practice bot is seated");
+    if let Some(fault) = &bot.first_fault {
+        eprintln!(
+            "Your bot had {} substituted decision(s).",
+            bot.substitutions
+        );
+        return Err(format!(
+            "practice encountered a bot fault: {}",
+            fault.lines().next().unwrap_or(fault)
+        ));
+    }
+    eprintln!(
+        "Your bot played {} hands at {:.2} BB/100 with zero substitutions.",
+        bot.hands,
+        bot.bb_per_100()
+    );
     Ok(())
 }
 
@@ -310,4 +344,11 @@ fn print_scores(scores: &[Score<String>], has_external: bool) {
 
 fn load(path: &Path) -> Result<Bundle, String> {
     Bundle::load(path).map_err(|error| format!("bundle {}: {error}", path.display()))
+}
+
+fn load_folder(path: &Path) -> Result<Bundle, String> {
+    if !path.is_dir() {
+        return Err(format!("expected a bot folder: {}", path.display()));
+    }
+    load(path)
 }

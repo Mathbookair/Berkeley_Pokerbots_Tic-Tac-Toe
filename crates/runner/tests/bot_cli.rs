@@ -437,6 +437,58 @@ fn package_builds_a_checkable_zip_and_refuses_to_overwrite_it() {
 }
 
 #[test]
+fn prepare_saves_the_practiced_zip_and_preserves_existing_output() {
+    let folder = fixture(STARTER);
+    fs::write(folder.path().join("pokerbots_sdk.py"), SDK).unwrap();
+    let scratch = tempfile::tempdir().unwrap();
+    let output = scratch.path().join("submission.zip");
+    let args = [
+        "prepare",
+        folder.path().to_str().unwrap(),
+        "--output",
+        output.to_str().unwrap(),
+    ];
+    let result = cli(&args);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert!(String::from_utf8_lossy(&result.stdout).contains("100 hands of local practice"));
+    let bytes = fs::read(&output).unwrap();
+    assert!(check(&output).status.success());
+
+    assert!(!cli(&args).status.success());
+    assert_eq!(fs::read(&output).unwrap(), bytes);
+}
+
+#[test]
+fn prepare_does_not_leave_a_zip_when_the_bot_fails_in_practice() {
+    let folder = fixture(&script(
+        r#"
+        if message["context"]["hand"] == 3:
+            sys.exit(1)
+        action = "check" if legal["can_check"] else "call"
+        send({"type": "action", "request_id": request_id, "action": {"kind": action}})"#,
+    ));
+    let scratch = tempfile::tempdir().unwrap();
+    let output = scratch.path().join("submission.zip");
+    let result = cli(&[
+        "prepare",
+        folder.path().to_str().unwrap(),
+        "--output",
+        output.to_str().unwrap(),
+    ]);
+    assert!(!result.status.success());
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert!(
+        stderr.contains("Check passed") && stderr.contains("hand 3"),
+        "{stderr}"
+    );
+    assert!(fs::read_dir(scratch.path()).unwrap().next().is_none());
+}
+
+#[test]
 fn mixed_external_tables_can_play_concurrently() {
     let folder = fixture(STARTER);
     fs::write(folder.path().join("pokerbots_sdk.py"), SDK).unwrap();

@@ -1,0 +1,8 @@
+{
+  "name": "Berkeley Pokerbots",
+  "dockerComposeFile": "../compose.yaml",
+  "service": "entrant",
+  "workspaceFolder": "/workspace",
+  "overrideCommand": true,
+  "remoteUser": "ubuntu"
+}

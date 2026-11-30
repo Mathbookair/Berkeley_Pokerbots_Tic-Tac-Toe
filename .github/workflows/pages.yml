@@ -1,0 +1,59 @@
+name: Participant website
+
+on:
+  pull_request:
+    paths:
+      - web/**
+      - starters/**
+      - scripts/build-pages.py
+      - .github/workflows/pages.yml
+  push:
+    branches: [main]
+    paths:
+      - web/**
+      - starters/**
+      - scripts/build-pages.py
+      - .github/workflows/pages.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+      - name: Build site and starter downloads
+        run: python3 scripts/build-pages.py --output target/pages
+      - name: Test the starter downloads and ZIP checks
+        run: |
+          node --check web/app.mjs
+          node --check web/site-config.mjs
+          node --test web/tests/*.test.mjs
+      - uses: actions/upload-pages-artifact@v3
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        with:
+          path: target/pages
+
+  deploy:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    concurrency:
+      group: github-pages
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

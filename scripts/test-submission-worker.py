@@ -171,7 +171,8 @@ def main():
             return make_zip(directory, name, body, entrypoint)
 
         bundle = fixture("invalid", BOT, "../bot.py")
-        validate(args, bundle, "rejected", "package", "invalid_bundle")
+        report = validate(args, bundle, "rejected", "package", "invalid_bundle")
+        assert "unsafe bundle path" in report["detail"], report
         bundle = fixture("clean-room", CLEAN_ROOM + BOT)
         validate(args, bundle, "passed", "trial")
         bundle = fixture(

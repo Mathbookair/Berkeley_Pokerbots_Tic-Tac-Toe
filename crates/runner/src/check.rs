@@ -32,7 +32,14 @@ pub async fn check_bot(bundle: &Bundle) -> Result<(), CheckError> {
         } else {
             "decision"
         },
-        message: error.to_string().chars().take(512).collect(),
+        message: if matches!(location, FaultLocation::Handshake) {
+            error.to_string()
+        } else {
+            format!("{location}: {error}")
+        }
+        .chars()
+        .take(512)
+        .collect(),
         stderr_tail: process.stderr_tail(),
     })
 }

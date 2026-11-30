@@ -8,7 +8,7 @@ A bot reads UTF-8 JSON Lines from standard input and writes one newline-terminat
 |---|---|---|
 | Engine → bot | `hello` | `protocol_version` is the integer `1`. `entrant` is a one-based ID for the simulation and `seat` is a zero-based position within the table. |
 | Bot → engine | `ready` | Send `{"type":"ready","protocol_version":1}` within five seconds. |
-| Engine → bot | `request_action` | Includes `request_id`, `deadline_ms`, `context`, and `legal`. The local decision deadline is 100 ms, including I/O. |
+| Engine → bot | `request_action` | Includes `request_id`, `deadline_ms`, `context`, and `legal`. The decision deadline is 100 ms in practice and hosted validation, including I/O. |
 | Bot → engine | `action` | Echo the integer `request_id` with one legal `action`. There is one outstanding request per bot. Older replies are discarded. |
 | Engine → bot | `hand_result` | Includes `hand`, your signed `net_chips`, and `public` board and settlement details. No reply is expected. |
 | Engine → bot | `goodbye` | Exit promptly when you receive this message or when input closes. |
@@ -39,4 +39,4 @@ runtime = "python3"
 entrypoint = "bot.py"
 ```
 
-Use `runtime = "native"` for a Linux x86-64 executable. The entrypoint is a regular file addressed by a bundle-relative path with forward slashes. ZIPs can use stored or deflate compression. Upload preparation and runtime checks use a 25 MiB ZIP limit, a 100 MiB expanded limit, and a 4,096-entry limit. Archives with conflicting file headers, overlapping entries, duplicate paths, symlinks, or paths outside the bundle are rejected.
+Python 3.12 bots can use the standard library and bundle any pure-Python dependencies they need. Use `runtime = "native"` for a Linux x86-64 executable. Include everything the bot needs to run from the bundle using the [starter workflow](bot-quickstart.md). The entrypoint is a regular file addressed by a bundle-relative path with forward slashes. ZIPs can use stored or deflate compression. Upload preparation and runtime checks use a 25 MiB ZIP limit, a 100 MiB expanded limit, and a 4,096-entry limit. Archives with conflicting file headers, overlapping entries, duplicate paths, symlinks, or paths outside the bundle are rejected.

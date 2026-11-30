@@ -40,6 +40,8 @@ pub struct SubmissionReport {
     #[serde(skip_serializing_if = "Option::is_none")]
     reason: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    detail: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     fault: Option<FaultLocation>,
     #[serde(skip_serializing_if = "Option::is_none")]
     stderr_tail: Option<String>,
@@ -68,6 +70,7 @@ pub async fn validate_submission(
         zip_sha256: None,
         image_id: None,
         reason: None,
+        detail: None,
         fault: None,
         stderr_tail: None,
         hands_played: None,

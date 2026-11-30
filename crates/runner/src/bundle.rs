@@ -84,7 +84,9 @@ impl Bundle {
             .prefix("bundle-")
             .tempdir_in(scratch)?;
         extract_zip(io::Cursor::new(bytes), staged.path())?;
-        Self::from_staged(staged, "submission".into())
+        let bundle = Self::from_staged(staged, "submission".into())?;
+        bundle.prepare_sandbox_files()?;
+        Ok(bundle)
     }
 
     fn from_staged(staged: TempDir, label: String) -> Result<Self, BundleError> {
@@ -122,7 +124,7 @@ impl Bundle {
     }
 
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-    pub(crate) fn sandbox_files(&self) -> io::Result<(&Path, Runtime, &str)> {
+    fn prepare_sandbox_files(&self) -> io::Result<()> {
         use std::os::unix::fs::PermissionsExt;
 
         fn allow_reads(path: &Path) -> io::Result<()> {
@@ -146,22 +148,40 @@ impl Bundle {
                 fs::Permissions::from_mode(0o755),
             )?;
         }
-        Ok((path, self.manifest.runtime, &self.manifest.entrypoint))
+        Ok(())
     }
 
-    /// Write the staged contents as a submission ZIP without replacing an existing file.
-    pub fn write_zip(&self, output: &Path) -> Result<(), BundleError> {
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    pub(crate) fn sandbox_files(&self) -> (&Path, Runtime, &str) {
+        (
+            self.staged.path(),
+            self.manifest.runtime,
+            &self.manifest.entrypoint,
+        )
+    }
+
+    /// Build a temporary archive beside the intended output for no-clobber publication.
+    pub fn stage_zip(&self, output: &Path) -> Result<NamedTempFile, BundleError> {
         let parent = output
             .parent()
-            .filter(|parent| !parent.as_os_str().is_empty());
-        let mut archive = NamedTempFile::new_in(parent.unwrap_or_else(|| Path::new(".")))?;
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        let mut archive = tempfile::Builder::new()
+            .prefix(".pokerbots-")
+            .suffix(".zip")
+            .tempfile_in(parent)?;
         let mut zip = ZipWriter::new(archive.as_file_mut());
         append_zip_entries(&mut zip, self.staged.path(), "")?;
         zip.finish()?;
         if archive.as_file().metadata()?.len() > MAX_ZIP_BYTES {
             return Err(invalid("ZIP exceeds the 25 MiB limit"));
         }
-        archive
+        Ok(archive)
+    }
+
+    /// Write the staged contents as a submission ZIP without replacing an existing file.
+    pub fn write_zip(&self, output: &Path) -> Result<(), BundleError> {
+        self.stage_zip(output)?
             .persist_noclobber(output)
             .map_err(|error| error.error)?;
         Ok(())

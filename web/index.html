@@ -103,8 +103,9 @@
           <p class="eyebrow section-label">DEVELOPER QUICKSTART</p>
           <h2>BUILD A BOT.</h2>
           <p>Start with Python or C++. Any language that produces a Linux x86-64 executable can use the native profile. Bots receive JSON Lines on stdin and return a legal action on stdout.</p>
-          <p class="platform-note">Use Ubuntu in WSL2 on Windows. On Mac, Python runs in Terminal and native bots use an amd64 Linux container or Linux CI. <a href="https://github.com/Mathbookair/Berkeley_Pokerbots_Tic-Tac-Toe/blob/main/docs/bot-quickstart.md">See platform setup</a>.</p>
+          <p class="platform-note">Open Codespaces in your browser, start the Docker dev container, or use local tools. <a href="https://github.com/Mathbookair/Berkeley_Pokerbots_Tic-Tac-Toe/blob/main/docs/bot-quickstart.md">Choose a setup for your platform</a>.</p>
           <div class="build-links">
+            <a href="https://codespaces.new/Mathbookair/Berkeley_Pokerbots_Tic-Tac-Toe?quickstart=1">Open in Codespaces</a>
             <a href="https://github.com/Mathbookair/Berkeley_Pokerbots_Tic-Tac-Toe/blob/main/docs/bot-protocol.md">Bot protocol</a>
             <a href="https://github.com/Mathbookair/Berkeley_Pokerbots_Tic-Tac-Toe">Source repository</a>
           </div>
@@ -119,8 +120,7 @@
           </div>
           <pre tabindex="0" aria-label="Starter commands"><code id="commands">git clone https://github.com/Mathbookair/Berkeley_Pokerbots_Tic-Tac-Toe.git
 cd Berkeley_Pokerbots_Tic-Tac-Toe
-cargo build --locked -p runner
-target/debug/pokerbots practice starters/python</code></pre>
+cargo run --locked -p runner -- practice starters/python</code></pre>
           <div class="command-footer">
             <a class="button button-dark" id="starter-download" href="./downloads/python-starter.zip" download>Download Python starter</a>
             <span id="copy-status" class="copy-status" role="status"></span>
@@ -135,9 +135,8 @@ target/debug/pokerbots practice starters/python</code></pre>
         <div class="submission-copy">
           <p class="eyebrow section-label">SUBMISSIONS</p>
           <h2>READY TO PLAY?</h2>
-          <p>Package your bot as a ZIP with <code>bot.toml</code> at the root. Run practice on that exact ZIP, then submit it through the private portal when it opens.</p>
-          <pre class="package-command" tabindex="0" aria-label="Packaging commands"><code>target/debug/pokerbots package my-bot --output submission.zip
-target/debug/pokerbots practice submission.zip</code></pre>
+          <p>Point <code>prepare</code> at your bot folder. It packages and practices the exact ZIP for you. Upload the file through the private portal when submissions open.</p>
+          <pre class="package-command" tabindex="0" aria-label="Packaging commands"><code>cargo run --locked -p runner -- prepare my-bot --output submission.zip</code></pre>
           <a class="button button-primary" id="portal-link" hidden>Open submission portal</a>
           <p class="portal-status" id="portal-status">Official submissions are currently closed.</p>
         </div>

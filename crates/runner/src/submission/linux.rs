@@ -30,6 +30,7 @@ type JobResult<T> = Result<T, Problem>;
 struct Problem {
     status: Status,
     reason: &'static str,
+    detail: Option<String>,
     fault: Option<FaultLocation>,
     stderr_tail: Option<String>,
 }
@@ -39,6 +40,7 @@ impl Problem {
         Self {
             status: Status::WorkerError,
             reason,
+            detail: None,
             fault: None,
             stderr_tail: None,
         }
@@ -48,6 +50,7 @@ impl Problem {
         Self {
             status: Status::Rejected,
             reason,
+            detail: None,
             fault: None,
             stderr_tail: None,
         }
@@ -90,6 +93,7 @@ pub(super) async fn validate(
         Err(problem) => {
             report.status = problem.status;
             report.reason = Some(problem.reason);
+            report.detail = problem.detail;
             report.fault = problem.fault;
             report.stderr_tail = problem.stderr_tail;
         }
@@ -182,7 +186,18 @@ fn bundle_problem(error: BundleError) -> Problem {
         {
             Problem::worker("archive_staging_failed")
         }
-        _ => Problem::rejected("invalid_bundle"),
+        error => {
+            let mut problem = Problem::rejected("invalid_bundle");
+            // I/O errors can contain worker information. Keep these diagnostics about the bundle.
+            let detail = match error {
+                BundleError::Invalid(description) => description,
+                BundleError::Zip(error) => error.to_string(),
+                BundleError::Manifest(error) => format!("bot.toml: {}", error.message()),
+                BundleError::Io(_) => "could not read a file in the ZIP".into(),
+            };
+            problem.detail = Some(detail.chars().take(240).collect());
+            problem
+        }
     }
 }
 
@@ -355,9 +370,7 @@ impl<'a> Worker<'a> {
 
     async fn start(&self, bundle: &Bundle, stage: &str) -> JobResult<(String, Process)> {
         let name = format!("pokerbots-{}-{stage}", self.job);
-        let (path, runtime, entrypoint) = bundle
-            .sandbox_files()
-            .map_err(|_| Problem::worker("archive_staging_failed"))?;
+        let (path, runtime, entrypoint) = bundle.sandbox_files();
         let mount = format!(
             "type=bind,source={},target=/submission,readonly,bind-recursive=disabled",
             path.display()

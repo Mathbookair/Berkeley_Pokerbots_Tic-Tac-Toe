@@ -98,6 +98,7 @@ pub(crate) struct Process {
     stdin: Option<ChildStdin>,
     stdout: BufReader<ChildStdout>,
     pending: Vec<u8>,
+    outgoing: Vec<u8>,
     stderr: Arc<Mutex<VecDeque<u8>>>,
     drain: JoinHandle<()>,
     request_id: u64,
@@ -161,6 +162,7 @@ impl Process {
             stdin: Some(stdin),
             stdout: BufReader::new(stdout),
             pending: Vec::new(),
+            outgoing: Vec::new(),
             stderr,
             drain,
             request_id: 0,
@@ -312,13 +314,14 @@ impl Process {
         if self.output_limit_reached() {
             return Err(Fault::OutputLimit);
         }
-        let mut bytes = serde_json::to_vec(message).expect("wire messages are serializable");
-        bytes.push(b'\n');
+        self.outgoing.clear();
+        serde_json::to_writer(&mut self.outgoing, message).expect("wire messages are serializable");
+        self.outgoing.push(b'\n');
         let stdin = self
             .stdin
             .as_mut()
             .expect("active process has a stdin pipe");
-        timeout(budget, stdin.write_all(&bytes))
+        timeout(budget, stdin.write_all(&self.outgoing))
             .await
             .map_err(|_| Fault::WriteTimeout)?
             .map_err(Fault::Closed)

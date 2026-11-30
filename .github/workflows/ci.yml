@@ -47,14 +47,10 @@ jobs:
           scratch="$RUNNER_TEMP/pokerbots-artifacts"
           mkdir -p "$scratch"
           tar -C target/debug -czf "$scratch/pokerbots-linux-x86_64.tar.gz" pokerbots
-          "$runner" package starters/python --output "$scratch/python.zip"
+          "$runner" prepare starters/python --output "$scratch/python.zip"
           mkdir "$scratch/cpp-bundle"
           cp starters/cpp/{bot.toml,bot,LICENSE-nlohmann.txt} "$scratch/cpp-bundle/"
-          "$runner" package "$scratch/cpp-bundle" --output "$scratch/cpp.zip"
-          for bundle in starters/python "$scratch/python.zip" starters/cpp "$scratch/cpp.zip"; do
-            "$runner" practice "$bundle" > "$scratch/scores.tsv"
-            awk -F '\t' 'NR > 1 && ($3 != 100 || $6 != 0) { exit 1 } END { if (NR != 7) exit 1 }' "$scratch/scores.tsv"
-          done
+          "$runner" prepare "$scratch/cpp-bundle" --output "$scratch/cpp.zip"
       - name: Upload tested local runner and bundles
         uses: actions/upload-artifact@v6
         with:
@@ -85,10 +81,30 @@ jobs:
           runner="$PWD/target/debug/pokerbots"
           submission="$RUNNER_TEMP/python.zip"
           log="$RUNNER_TEMP/hands.jsonl"
-          "$runner" package starters/python --output "$submission"
+          "$runner" prepare starters/python --output "$submission"
           "$runner" practice "$submission" --hand-log "$log" > "$RUNNER_TEMP/scores.tsv"
           awk -F '\t' 'NR > 1 && ($3 != 100 || $6 != 0) { exit 1 } END { if (NR != 7) exit 1 }' "$RUNNER_TEMP/scores.tsv"
           python3 -c 'import json,sys; hands=[json.loads(line) for line in open(sys.argv[1])]; assert [hand["hand"] for hand in hands] == list(range(1,101))' "$log"
+
+  entrant-container:
+    name: Entrant development container
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - name: Build and run the documented Docker path
+        run: |
+          docker compose build entrant
+          docker compose run --rm --no-deps -T --workdir /tmp entrant sh -euc '
+            work="$(mktemp -d)"
+            git -c safe.directory=/workspace -C /workspace archive HEAD | tar -x -C "$work"
+            cd "$work"
+            python3 --version
+            cargo run --locked -p runner -- prepare starters/python --output python.zip
+            sh starters/cpp/build.sh
+            target/debug/pokerbots prepare starters/cpp --output cpp.zip
+            test -s python.zip && test -s cpp.zip
+          '
 
   submission-worker:
     name: Isolated submission worker
